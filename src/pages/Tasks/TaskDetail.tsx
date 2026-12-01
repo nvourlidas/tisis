@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, Check, Clock, Tag, CalendarDays, Briefcase, User,
-  Link2, Pencil, RotateCcw, AlertCircle, X, Plus, Search, Trash2,
+  Link2, Pencil, RotateCcw, AlertCircle, X, Plus, Search, Trash2, PhoneForwarded,
 } from 'lucide-react';
+import NewCallModal from '../Calls/modals/NewCallModal';
 import { useAuth } from '../../auth';
 import { formatDate } from '../../lib/dateUtils';
 import {
@@ -42,6 +43,37 @@ export default function TaskDetail() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const [showConvertModal, setShowConvertModal] = useState(false);
+  const [convertError, setConvertError] = useState<string | null>(null);
+
+  // Memoized so NewCallModal's reset effect doesn't re-run on every render
+  const convertInitialCase = useMemo(
+    () => task?.case_id && task.case_code
+      ? { id: task.case_id, code: task.case_code, title: task.case_title ?? '', client_name: task.client_name ?? undefined }
+      : undefined,
+    [task?.case_id, task?.case_code, task?.case_title, task?.client_name],
+  );
+  const convertInitialDescription = task
+    ? [task.title, task.description].filter(Boolean).join('\n\n')
+    : '';
+  const convertInitialDateTime = useMemo(
+    () => task?.due_date
+      ? `${task.due_date}T${task.due_time ?? new Date().toTimeString().slice(0, 5)}`
+      : undefined,
+    [task?.due_date, task?.due_time],
+  );
+
+  const handleConverted = async (callId: string) => {
+    if (!task) return;
+    setConvertError(null);
+    try {
+      await deleteTask(task.id, { permanent: true });
+      navigate(`/calls/${callId}`);
+    } catch (e: any) {
+      setConvertError(`Το γεγονός καταχωρήθηκε, αλλά η εργασία δεν διαγράφηκε: ${e?.message ?? 'άγνωστο σφάλμα'}`);
+    }
+  };
 
   const handleAddLink = async (target: Task) => {
     if (!id) return;
@@ -219,6 +251,13 @@ export default function TaskDetail() {
               Επεξεργασία
             </button>
             <button
+              onClick={() => { setShowConvertModal(true); setConvertError(null); }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-primary/20 bg-primary/5 text-xs font-medium text-primary hover:bg-primary/10 transition-all cursor-pointer"
+            >
+              <PhoneForwarded className="h-3.5 w-3.5" />
+              Μετατροπή σε Γεγονός
+            </button>
+            <button
               onClick={() => { setShowDeleteConfirm(true); setDeleteError(null); }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-500/20 bg-red-500/5 text-xs font-medium text-red-400 hover:text-red-300 hover:bg-red-500/10 transition-all cursor-pointer"
             >
@@ -227,6 +266,10 @@ export default function TaskDetail() {
             </button>
           </div>
         </div>
+
+        {convertError && (
+          <p className="pl-9 text-xs text-red-400">{convertError}</p>
+        )}
 
         {/* Status + category chips */}
         <div className="flex flex-wrap gap-2 pl-9">
@@ -463,6 +506,17 @@ export default function TaskDetail() {
         </div>
       )}
 
+      {/* Convert to call modal */}
+      <NewCallModal
+        open={showConvertModal}
+        onClose={() => setShowConvertModal(false)}
+        onCreated={handleConverted}
+        title="Μετατροπή σε Γεγονός"
+        initialCase={convertInitialCase}
+        initialDescription={convertInitialDescription}
+        initialDateTime={convertInitialDateTime}
+      />
+
       {/* Delete confirmation modal */}
       {showDeleteConfirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -475,7 +529,7 @@ export default function TaskDetail() {
               <h2 className="text-sm font-semibold text-text-primary">Διαγραφή Εργασίας</h2>
             </div>
             <p className="text-sm text-text-secondary">
-              Είστε σίγουροι ότι θέλετε να διαγράψετε την εργασία «{task.title}»; Η ενέργεια αυτή δεν αναιρείται.
+              Είστε σίγουροι ότι θέλετε να διαγράψετε την εργασία «{task.title}»; Θα αφαιρεθεί από το Google Calendar και θα μεταφερθεί στις Διαγραμμένες Εργασίες, απ' όπου μπορείτε να την επαναφέρετε.
             </p>
             {deleteError && <p className="text-xs text-red-400">{deleteError}</p>}
             <div className="flex justify-end gap-2 pt-2">

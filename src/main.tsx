@@ -11,8 +11,9 @@ import LoginPage from './pages/LoginPage';
 import JoinPage from './pages/JoinPage';
 import NoTenantPage from './pages/NoTenantPage';
 import Dashboard from './pages/Dashboard';
-import Clients from './pages/Clients/Clients';
-import ClientDetail from './pages/Clients/ClientDetail';
+// Clients disabled — no longer used
+// import Clients from './pages/Clients/Clients';
+// import ClientDetail from './pages/Clients/ClientDetail';
 import Cases from './pages/Cases/Cases';
 import CaseDetail from './pages/Cases/CaseDetail';
 import Contacts from './pages/Contacts/Contacts';
@@ -21,6 +22,7 @@ import Calls from './pages/Calls/Calls';
 import CallDetail from './pages/Calls/CallDetail';
 import Tasks from './pages/Tasks/Tasks';
 import TaskDetail from './pages/Tasks/TaskDetail';
+import DeletedTasks from './pages/Tasks/DeletedTasks';
 import Finances from './pages/Finances/Finances';
 import UsersSettings from './pages/Settings/Users';
 import ContactRoles from './pages/Settings/ContactRoles';
@@ -40,8 +42,9 @@ const router = createBrowserRouter([
     ),
     children: [
       { index: true, element: <Dashboard /> },
-      { path: 'clients', element: <Clients /> },
-      { path: 'clients/:id', element: <ClientDetail /> },
+      // Clients disabled — no longer used
+      // { path: 'clients', element: <Clients /> },
+      // { path: 'clients/:id', element: <ClientDetail /> },
       { path: 'cases', element: <Cases /> },
       { path: 'cases/:id', element: <CaseDetail /> },
       { path: 'contacts', element: <Contacts /> },
@@ -49,6 +52,7 @@ const router = createBrowserRouter([
       { path: 'calls', element: <Calls /> },
       { path: 'calls/:id', element: <CallDetail /> },
       { path: 'tasks', element: <Tasks /> },
+      { path: 'tasks/deleted', element: <DeletedTasks /> },
       { path: 'tasks/:id', element: <TaskDetail /> },
       { path: 'finances', element: <Finances /> },
       { path: 'settings/users', element: <UsersSettings /> },

@@ -1,8 +1,7 @@
-import { useState, useEffect, useRef } from 'react';
-import { X, Search, ChevronDown, Wand2, Loader2 } from 'lucide-react';
-import { fetchClients } from '../../Clients/clientUtils';
+import { useState, useEffect } from 'react';
+import { X, Wand2, Loader2 } from 'lucide-react';
 import { fetchStages, nextCaseCode } from '../caseUtils';
-import type { Client } from '../../Clients/types';
+import ContactPicker, { type PickedContact } from '../../../components/ContactPicker';
 import type { CaseFormData, CaseStage } from '../types';
 
 type Props = {
@@ -10,7 +9,8 @@ type Props = {
   onClose: () => void;
   onSubmit: (data: CaseFormData) => Promise<void>;
   tenantId: string;
-  defaultClientId?: string;
+  /** Pre-selects the case's contact (e.g. when creating a case from a contact page) */
+  defaultContact?: PickedContact;
 };
 
 const CASE_TYPES = ['Αστικό', 'Ποινικό', 'Διοικητικό', 'Εμπορικό'] as const;
@@ -18,43 +18,28 @@ const CASE_TYPES = ['Αστικό', 'Ποινικό', 'Διοικητικό', '�
 const today = () => new Date().toISOString().slice(0, 10);
 
 const empty = (): CaseFormData => ({
-  code: '', title: '', client_id: '', status: 'active', type: '',
+  code: '', title: '', client_id: '', contact_id: '', status: 'active', type: '',
   stage_id: '', description: '', google_drive_url: '', notes: '',
   created_at: today(),
 });
 
-export default function NewCaseModal({ open, onClose, onSubmit, tenantId, defaultClientId }: Props) {
-  const [form, setForm] = useState<CaseFormData>({ ...empty(), client_id: defaultClientId ?? '' });
-  const [clients, setClients] = useState<Client[]>([]);
+export default function NewCaseModal({ open, onClose, onSubmit, tenantId, defaultContact }: Props) {
+  const [form, setForm] = useState<CaseFormData>(empty());
+  const [contact, setContact] = useState<PickedContact | null>(defaultContact ?? null);
   const [stages, setStages] = useState<CaseStage[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [generatingCode, setGeneratingCode] = useState(false);
-  const [clientSearch, setClientSearch] = useState('');
-  const [clientDropdownOpen, setClientDropdownOpen] = useState(false);
-  const clientDropdownRef = useRef<HTMLDivElement>(null);
 
+  const defaultContactId = defaultContact?.id;
+  const defaultContactName = defaultContact?.name;
   useEffect(() => {
     if (open) {
-      setForm({ ...empty(), client_id: defaultClientId ?? '' });
-      setClientSearch('');
-      setClientDropdownOpen(false);
-      if (tenantId) {
-        if (!defaultClientId) fetchClients(tenantId).then(setClients);
-        fetchStages(tenantId).then(setStages);
-      }
+      setForm(empty());
+      setContact(defaultContactId ? { id: defaultContactId, name: defaultContactName ?? '' } : null);
+      if (tenantId) fetchStages(tenantId).then(setStages);
     }
-  }, [open, tenantId, defaultClientId]);
-
-  useEffect(() => {
-    const handleClick = (e: MouseEvent) => {
-      if (clientDropdownRef.current && !clientDropdownRef.current.contains(e.target as Node)) {
-        setClientDropdownOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClick);
-    return () => document.removeEventListener('mousedown', handleClick);
-  }, []);
+  }, [open, tenantId, defaultContactId, defaultContactName]);
 
   if (!open) return null;
 
@@ -67,8 +52,9 @@ export default function NewCaseModal({ open, onClose, onSubmit, tenantId, defaul
     setError(null);
     setLoading(true);
     try {
-      await onSubmit(form);
+      await onSubmit({ ...form, client_id: '', contact_id: contact?.id ?? '' });
       setForm(empty());
+      setContact(null);
       onClose();
     } catch (err: any) {
       setError(err?.message ?? 'Αποτυχία δημιουργίας υπόθεσης.');
@@ -166,70 +152,9 @@ export default function NewCaseModal({ open, onClose, onSubmit, tenantId, defaul
             <input className="input w-full" value={form.title} onChange={set('title')} required />
           </div>
 
-          {!defaultClientId && (
-            <div ref={clientDropdownRef}>
-              <label className="block text-sm text-text-secondary mb-1">Εντολέας</label>
-              <button
-                type="button"
-                onClick={() => setClientDropdownOpen((o) => !o)}
-                className="input w-full flex items-center justify-between gap-2 text-left cursor-pointer"
-              >
-                <span className={form.client_id ? 'text-text-primary' : 'text-text-secondary'}>
-                  {form.client_id ? (clients.find((c) => c.id === form.client_id)?.name ?? '—') : '— Χωρίς εντολέα —'}
-                </span>
-                <ChevronDown className={`h-4 w-4 text-text-secondary shrink-0 transition-transform ${clientDropdownOpen ? 'rotate-180' : ''}`} />
-              </button>
-              {clientDropdownOpen && (
-                <div className="absolute z-10 mt-1 w-full max-w-116 rounded-xl border border-border/15 bg-secondary-background shadow-xl overflow-hidden">
-                  <div className="p-2 border-b border-border/10">
-                    <div className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-background border border-border/10">
-                      <Search className="h-3.5 w-3.5 text-text-secondary shrink-0" />
-                      <input
-                        className="flex-1 bg-transparent text-sm outline-none text-text-primary placeholder:text-text-secondary"
-                        placeholder="Αναζήτηση εντολέα…"
-                        value={clientSearch}
-                        onChange={(e) => setClientSearch(e.target.value)}
-                        autoFocus
-                      />
-                    </div>
-                  </div>
-                  <div className="max-h-48 overflow-y-auto">
-                    <button
-                      type="button"
-                      onClick={() => { setForm((f) => ({ ...f, client_id: '' })); setClientDropdownOpen(false); setClientSearch(''); }}
-                      className="w-full px-4 py-2.5 text-left text-sm text-text-secondary hover:bg-border/5 transition-colors"
-                    >
-                      — Χωρίς εντολέα —
-                    </button>
-                    {clients
-                      .filter((c) => c.name.toLowerCase().includes(clientSearch.toLowerCase()))
-                      .map((c) => (
-                        <button
-                          key={c.id}
-                          type="button"
-                          onClick={() => { setForm((f) => ({ ...f, client_id: c.id })); setClientDropdownOpen(false); setClientSearch(''); }}
-                          className={`w-full px-4 py-2.5 text-left text-sm transition-colors hover:bg-border/5 ${form.client_id === c.id ? 'text-primary font-medium bg-primary/5' : 'text-text-primary'}`}
-                        >
-                          {c.name}
-                        </button>
-                      ))}
-                    {clients.filter((c) => c.name.toLowerCase().includes(clientSearch.toLowerCase())).length === 0 && (
-                      <p className="px-4 py-3 text-sm text-text-secondary">Δεν βρέθηκαν εντολείς.</p>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
           <div>
-            <label className="block text-sm text-text-secondary mb-1">Περιγραφή</label>
-            <textarea
-              className="input w-full resize-none"
-              rows={3}
-              value={form.description}
-              onChange={set('description')}
-            />
+            <label className="block text-sm text-text-secondary mb-1">Εντολέας (επαφή)</label>
+            <ContactPicker tenantId={tenantId} value={contact} onChange={setContact} />
           </div>
 
           {error && <p className="text-sm text-danger">{error}</p>}

@@ -10,6 +10,7 @@ Deno.serve(async (req) => {
       name, phone, phone2, phone3, phone4, email, email2, email3, email4, notes, vat, address,
       job_title, organization, website,
       father_name, mother_name, birthdate, amka, iban, at, taxis_username, taxis_password,
+      custom_fields,
     } = await req.json()
     if (!name?.trim()) return json({ error: 'Name is required' }, 400)
 
@@ -40,6 +41,12 @@ Deno.serve(async (req) => {
         at: at || null,
         taxis_username: taxis_username || null,
         taxis_password: taxis_password || null,
+        // New in TISIS → TISIS owns the custom-field list from the start
+        custom_fields: Array.isArray(custom_fields)
+          ? custom_fields
+              .map((f: any) => ({ key: String(f?.key ?? '').trim(), value: String(f?.value ?? '').trim() }))
+              .filter((f: { key: string; value: string }) => f.key && f.value)
+          : [],
         is_client: false,
       })
       .select()
@@ -52,25 +59,8 @@ Deno.serve(async (req) => {
       await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/google-contact-sync`, {
         method: 'POST',
         headers: { Authorization: authHeader, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'create',
-          contactId: data.id,
-          name: data.name,
-          phone: data.phone,
-          phone2: data.phone2,
-          phone3: data.phone3,
-          phone4: data.phone4,
-          email: data.email,
-          email2: data.email2,
-          email3: data.email3,
-          email4: data.email4,
-          organization: data.organization,
-          job_title: data.job_title,
-          website: data.website,
-          birthdate: data.birthdate,
-          address: data.address,
-          notes: data.notes,
-        }),
+        // google-contact-sync reads the saved row (incl. custom fields) itself
+        body: JSON.stringify({ action: 'create', contactId: data.id }),
       })
     } catch (e: any) {
       console.warn('Google sync failed:', e.message)

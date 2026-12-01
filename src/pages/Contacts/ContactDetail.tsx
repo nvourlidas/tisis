@@ -2,13 +2,15 @@ import { useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, Phone, Mail, FileText, MapPin, Pencil, Check, X,
-  UserCheck, ExternalLink, Trash2, Users, CalendarDays, ShieldCheck,
-  CreditCard, KeyRound, RotateCcw, Briefcase, Building2, Globe, PhoneIncoming, PhoneCall, Plus, Link2, PlusCircle,
+  /* ExternalLink, */ Trash2, Users, CalendarDays, ShieldCheck,
+  CreditCard, KeyRound, RotateCcw, Briefcase, Building2, Globe, PhoneIncoming, PhoneCall, Plus, Link2, PlusCircle, Tag,
 } from 'lucide-react';
 import { formatDate } from '../../lib/dateUtils';
 import { useAuth } from '../../auth';
-import { supabase } from '../../lib/supabase';
-import { fetchContact, fetchContactCases, updateContact, deleteContact, fetchLinkedClient, promoteContactToClient, mergeNotesWithAutoBlock } from './contactUtils';
+import { fetchContact, fetchContactCases, updateContact, deleteContact /* , fetchLinkedClient */ } from './contactUtils';
+import { createCase } from '../Cases/caseUtils';
+import NewCaseModal from '../Cases/modals/NewCaseModal';
+import type { CaseFormData } from '../Cases/types';
 import { fetchContactRoles } from '../../lib/roleUtils';
 import type { ContactRole } from '../../lib/roleUtils';
 import { fetchCallsByContact, searchCallsForLinking, updateCall } from '../Calls/callUtils';
@@ -16,7 +18,7 @@ import type { Call } from '../Calls/types';
 import NewCallModal from '../Calls/modals/NewCallModal';
 import CaseEmails from '../Cases/components/CaseEmails';
 import type { Contact, ContactCase } from './types';
-import type { Client } from '../Clients/types';
+// import type { Client } from '../Clients/types'; // Clients disabled
 
 const STATUS_LABELS: Record<string, string> = {
   active: 'Ενεργή',
@@ -79,14 +81,14 @@ export default function ContactDetail() {
   const [linkResults, setLinkResults] = useState<Call[]>([]);
   const [linkSearching, setLinkSearching] = useState(false);
   const [linking, setLinking] = useState<string | null>(null);
-  const [linkedClient, setLinkedClient] = useState<Client | null>(null);
+  // const [linkedClient, setLinkedClient] = useState<Client | null>(null); // Clients disabled
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<Partial<Contact>>({});
   const [phoneSlots, setPhoneSlots] = useState(1);
   const [emailSlots, setEmailSlots] = useState(1);
   const [saving, setSaving] = useState(false);
-  const [promoting, setPromoting] = useState(false);
+  const [showNewCase, setShowNewCase] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -99,7 +101,7 @@ export default function ContactDetail() {
         setForm(c ?? {});
         setCases(cc);
         setCalls(cls);
-        if (c?.is_client) fetchLinkedClient(id).then(setLinkedClient);
+        // if (c?.is_client) fetchLinkedClient(id).then(setLinkedClient); // Clients disabled
       })
       .finally(() => setLoading(false));
   }, [id, tenantId]);
@@ -132,7 +134,10 @@ export default function ContactDetail() {
       const vat = form.vat ?? '', father_name = form.father_name ?? '', mother_name = form.mother_name ?? '';
       const amka = form.amka ?? '', iban = form.iban ?? '', at = form.at ?? '';
       const taxis_username = form.taxis_username ?? '', taxis_password = form.taxis_password ?? '';
-      const notes = mergeNotesWithAutoBlock(form.notes ?? '', { vat, father_name, mother_name, amka, iban, at, taxis_username, taxis_password });
+      const notes = (form.notes ?? '').trimEnd();
+      const custom_fields = (form.custom_fields ?? [])
+        .map(f => ({ key: f.key.trim(), value: f.value.trim() }))
+        .filter(f => f.key && f.value);
       await updateContact(id, {
         name: form.name, phone: form.phone ?? '', phone2: form.phone2 ?? '',
         phone3: form.phone3 ?? '', phone4: form.phone4 ?? '',
@@ -143,41 +148,12 @@ export default function ContactDetail() {
         father_name, mother_name,
         birthdate: form.birthdate ?? '', amka, iban,
         at, taxis_username, taxis_password,
+        // Not sent while still unknown (never pulled from Google), so Google's own fields are kept
+        ...(customFieldsLocked ? {} : { custom_fields }),
       });
 
-      // Sync notes back to Google Contacts if linked
-      const googleId = contact?.google_contact_id;
-      if (googleId) {
-        const { data: sessionData } = await supabase.auth.getSession();
-        const token = sessionData?.session?.provider_token;
-        if (token) {
-          try {
-            // GET current contact to obtain required etag
-            const getRes = await fetch(
-              `https://people.googleapis.com/v1/${googleId}?personFields=metadata`,
-              { headers: { Authorization: `Bearer ${token}` } }
-            );
-            if (getRes.ok) {
-              const person = await getRes.json();
-              await fetch(
-                `https://people.googleapis.com/v1/${googleId}:updateContact?updatePersonFields=biographies`,
-                {
-                  method: 'PATCH',
-                  headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    etag: person.etag,
-                    biographies: notes ? [{ value: notes, contentType: 'TEXT_PLAIN' }] : [],
-                  }),
-                }
-              );
-            }
-          } catch {
-            // Google sync failure is non-fatal
-          }
-        }
-      }
-
-      setContact((prev) => prev ? { ...prev, ...form, notes } : prev);
+      // Google Contacts sync (incl. custom fields) happens server-side in contact-update
+      setContact((prev) => prev ? { ...prev, ...form, notes, custom_fields: customFieldsLocked ? prev.custom_fields : custom_fields } : prev);
       setEditing(false);
     } catch (err: any) {
       setError(err?.message ?? 'Αποτυχία αποθήκευσης.');
@@ -200,23 +176,26 @@ export default function ContactDetail() {
     }
   };
 
-  const handlePromote = async () => {
-    if (!contact) return;
-    setPromoting(true);
-    setError(null);
-    try {
-      const client = await promoteContactToClient(contact);
-      setContact((prev) => prev ? { ...prev, is_client: true } : prev);
-      setLinkedClient(client);
-    } catch (err: any) {
-      setError(err?.message ?? 'Αποτυχία μετατροπής σε εντολέα.');
-    } finally {
-      setPromoting(false);
-    }
+  const handleNewCase = async (data: CaseFormData) => {
+    const created = await createCase(tenantId, data);
+    navigate(`/cases/${created.id}`);
   };
 
   const set = (k: keyof Contact) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
     setForm((f) => ({ ...f, [k]: e.target.value }));
+
+  // Linked to Google but custom fields never pulled yet → editing here could drop Google-only fields
+  const customFieldsLocked = !!contact?.google_contact_id && contact?.custom_fields == null;
+
+  const setCustomField = (i: number, part: 'key' | 'value', value: string) =>
+    setForm((f) => ({
+      ...f,
+      custom_fields: (f.custom_fields ?? []).map((cf, j) => (j === i ? { ...cf, [part]: value } : cf)),
+    }));
+  const addCustomField = () =>
+    setForm((f) => ({ ...f, custom_fields: [...(f.custom_fields ?? []), { key: '', value: '' }] }));
+  const removeCustomField = (i: number) =>
+    setForm((f) => ({ ...f, custom_fields: (f.custom_fields ?? []).filter((_, j) => j !== i) }));
 
   if (loading) return (
     <div className="flex items-center gap-3 p-8 text-sm text-text-secondary animate-pulse-soft">
@@ -260,6 +239,7 @@ export default function ContactDetail() {
                     Εντολέας
                   </span>
                 )}
+                {/* Clients disabled — no longer used
                 {contact.is_client && linkedClient && (
                   <button
                     onClick={() => navigate(`/clients/${linkedClient.id}`)}
@@ -268,22 +248,13 @@ export default function ContactDetail() {
                     Προβολή εντολέα <ExternalLink className="h-3 w-3" />
                   </button>
                 )}
+                */}
               </div>
             </div>
           </div>
 
           {/* Actions */}
           <div className="flex items-center gap-2 shrink-0">
-            {!editing && !contact.is_client && (
-              <button
-                onClick={handlePromote}
-                disabled={promoting}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-medium text-text-secondary border border-border/15 hover:border-primary/30 hover:text-primary transition-colors cursor-pointer disabled:opacity-50"
-              >
-                {promoting ? <RotateCcw className="h-3.5 w-3.5 animate-spin" /> : <UserCheck className="h-3.5 w-3.5" />}
-                {promoting ? 'Μετατροπή…' : 'Μετατροπή σε Εντολέα'}
-              </button>
-            )}
             {editing ? (
               <>
                 <button
@@ -430,6 +401,30 @@ export default function ContactDetail() {
               <label className="block text-xs text-text-secondary mb-1">Σημειώσεις</label>
               <textarea className="input w-full resize-none" rows={3} value={(form.notes as string) ?? ''} onChange={set('notes')} />
             </div>
+            {/* Extra Google custom fields */}
+            <div className="sm:col-span-2 space-y-2">
+              <label className="block text-xs text-text-secondary">Επιπλέον πεδία (Google custom fields)</label>
+              {customFieldsLocked ? (
+                <p className="text-xs text-text-secondary">
+                  Πατήστε πρώτα «Google Sync» στη λίστα επαφών για να φορτωθούν τα επιπλέον πεδία.
+                </p>
+              ) : (
+                <>
+                  {(form.custom_fields ?? []).map((cf, i) => (
+                    <div key={i} className="flex gap-2">
+                      <input className="input w-2/5" placeholder="Ετικέτα" value={cf.key} onChange={e => setCustomField(i, 'key', e.target.value)} />
+                      <input className="input flex-1" placeholder="Τιμή" value={cf.value} onChange={e => setCustomField(i, 'value', e.target.value)} />
+                      <button type="button" onClick={() => removeCustomField(i)} className="p-2 rounded-lg text-text-secondary hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer">
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                  <button type="button" onClick={addCustomField} className="inline-flex items-center gap-1 text-xs text-text-secondary hover:text-primary transition-colors cursor-pointer">
+                    <PlusCircle className="h-3.5 w-3.5" /> Πεδίο
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         ) : (
           <>
@@ -468,6 +463,16 @@ export default function ContactDetail() {
                   />
                 ) : null
               )}
+              {(contact.custom_fields ?? []).map((cf, i) => (
+                <InfoCard
+                  key={`cf-${i}`}
+                  icon={<Tag className="h-4 w-4" />}
+                  iconColor="text-pink-500"
+                  iconBg="bg-pink-500/10"
+                  label={cf.key}
+                  value={<span className="text-sm text-text-primary">{cf.value}</span>}
+                />
+              ))}
             </div>
             {contact.notes && (
               <div className="border-t border-border/10 pt-4">
@@ -481,6 +486,17 @@ export default function ContactDetail() {
 
       {/* Cases / Events / Emails tabs */}
       <div className="animate-fade-in-up stagger-2 space-y-3">
+        {activeTab === 'cases' && (
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setShowNewCase(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border/15 text-xs text-text-secondary hover:text-text-primary hover:bg-white/5 transition-colors cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Νέα Υπόθεση
+            </button>
+          </div>
+        )}
         {activeTab === 'cases' && (
           cases.length === 0 ? (
             <div className="flex flex-col items-center gap-2 py-8 text-text-secondary">
@@ -698,6 +714,14 @@ export default function ContactDetail() {
         }}
         initialContactId={contact.id}
         initialContactName={contact.name}
+      />
+
+      <NewCaseModal
+        open={showNewCase}
+        onClose={() => setShowNewCase(false)}
+        onSubmit={handleNewCase}
+        tenantId={tenantId}
+        defaultContact={{ id: contact.id, name: contact.name }}
       />
     </div>
   );

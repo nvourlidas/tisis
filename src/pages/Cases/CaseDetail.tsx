@@ -110,7 +110,15 @@ export default function CaseDetail() {
                 )}
               </div>
               <h1 className="text-xl font-bold text-text-primary mt-1.5 leading-tight">{caseData.title}</h1>
-              {caseData.client_name && (
+              {caseData.uses_contact && caseData.contact_id && caseData.contact_name ? (
+                <button
+                  onClick={() => navigate(`/contacts/${caseData.contact_id}`)}
+                  className="text-sm text-text-secondary hover:text-primary mt-1 flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Users className="h-3.5 w-3.5" />
+                  {caseData.contact_name}
+                </button>
+              ) : caseData.client_name && (
                 <p className="text-sm text-text-secondary mt-1 flex items-center gap-1.5">
                   <Users className="h-3.5 w-3.5" />
                   {caseData.client_name}
@@ -156,7 +164,8 @@ export default function CaseDetail() {
       {/* Tabs */}
       <div className="animate-fade-in-up stagger-1 border-b border-border/10">
         <div className="flex gap-0.5 overflow-x-auto no-scrollbar">
-          {TABS.map((t) => (
+          {/* New-style cases have a single contact (no contacts-with-roles tab) */}
+          {TABS.filter((t) => !(t.id === 'contacts' && caseData.uses_contact)).map((t) => (
             <button
               key={t.id}
               onClick={() => setTab(t.id)}
@@ -179,7 +188,7 @@ export default function CaseDetail() {
         {tab === 'info' && (
           <CaseInfo caseData={caseData} tenantId={tenantId} onUpdate={setCaseData} />
         )}
-        {tab === 'contacts' && <CaseContacts caseId={caseData.id} tenantId={tenantId} />}
+        {tab === 'contacts' && !caseData.uses_contact && <CaseContacts caseId={caseData.id} tenantId={tenantId} />}
         {tab === 'calls' && <CaseCalls caseId={caseData.id} tenantId={tenantId} />}
         {tab === 'tasks' && <CaseTasks caseId={caseData.id} tenantId={tenantId} caseCode={caseData.code} clientName={caseData.client_name ?? undefined} />}
         {tab === 'financials' && (

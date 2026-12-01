@@ -19,20 +19,24 @@ Deno.serve(async (req) => {
       name, phone, phone2, phone3, phone4, email, email2, email3, email4, notes, vat, address,
       job_title, organization, website,
       father_name, mother_name, birthdate, amka, iban, at, taxis_username, taxis_password,
+      custom_fields,
     } = await req.json()
     if (!id) return json({ error: 'id is required' }, 400)
     if (!name?.trim()) return json({ error: 'Name is required' }, 400)
 
-    const { data: existing } = await supabase
-      .from('contacts')
-      .select('google_contact_id')
-      .eq('id', id)
-      .eq('tenant_id', tenantId)
-      .maybeSingle()
+    // Only touch custom_fields when the caller sends them (array of { key, value })
+    const customPatch = Array.isArray(custom_fields)
+      ? {
+          custom_fields: custom_fields
+            .map((f: any) => ({ key: String(f?.key ?? '').trim(), value: String(f?.value ?? '').trim() }))
+            .filter((f: { key: string; value: string }) => f.key && f.value),
+        }
+      : {}
 
     const { error } = await supabase
       .from('contacts')
       .update({
+        ...customPatch,
         name: name.trim(),
         phone: phone || null,
         phone2: phone2 || null,
@@ -80,26 +84,8 @@ Deno.serve(async (req) => {
       await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/google-contact-sync`, {
         method: 'POST',
         headers: { Authorization: authHeader, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'update',
-          contactId: id,
-          name: name.trim(),
-          phone: phone || null,
-          phone2: phone2 || null,
-          phone3: phone3 || null,
-          phone4: phone4 || null,
-          email: email || null,
-          email2: email2 || null,
-          email3: email3 || null,
-          email4: email4 || null,
-          organization: organization || null,
-          job_title: job_title || null,
-          website: website || null,
-          birthdate: birthdate || null,
-          address: address || null,
-          notes: notes || null,
-          resourceName: existing?.google_contact_id ?? null,
-        }),
+        // google-contact-sync reads the saved row (incl. custom fields) itself
+        body: JSON.stringify({ action: 'update', contactId: id }),
       })
     } catch (e: any) {
       console.warn('Google sync failed:', e.message)

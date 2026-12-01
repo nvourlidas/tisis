@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Plus, Search, User, RotateCcw } from 'lucide-react';
+import { Search, User, RotateCcw } from 'lucide-react';
 import { formatDate } from '../../lib/dateUtils';
 import { useAuth } from '../../auth';
-import { fetchClients, createClient, searchClients } from './clientUtils';
-import type { Client, ClientFormData } from './types';
-import NewClientModal from './modals/NewClientModal';
+import { fetchClients, searchClients } from './clientUtils';
+import type { Client } from './types';
 import DataTable, { type ColumnDef } from '../../components/DataTable';
 
 const COLUMNS: ColumnDef<Client>[] = [
@@ -102,7 +101,6 @@ export default function Clients() {
   const [clients, setClients] = useState<Client[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
-  const [showCreate, setShowCreate] = useState(false);
 
   useEffect(() => {
     if (!tenantId) return;
@@ -122,26 +120,16 @@ export default function Clients() {
     return () => clearTimeout(t);
   }, [query, tenantId]);
 
-  const handleCreate = async (data: ClientFormData) => {
-    const created = await createClient(tenantId, data);
-    navigate(`/clients/${created.id}`);
-  };
-
   return (
     <div className="p-6 space-y-5">
       {/* Header */}
       <div className="animate-fade-in-up flex items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-text-primary tracking-tight">Εντολείς</h1>
-          <p className="text-sm text-text-secondary mt-0.5">{clients.length} εντολείς</p>
+          <p className="text-sm text-text-secondary mt-0.5">
+            {clients.length} εντολείς · μόνο προβολή — οι νέες υποθέσεις συνδέονται απευθείας με επαφές
+          </p>
         </div>
-        <button
-          onClick={() => setShowCreate(true)}
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-primary text-white text-sm font-semibold shadow-lg shadow-primary/25 hover:bg-primary/90 hover:shadow-primary/40 hover:-translate-y-0.5 active:translate-y-0 transition-all cursor-pointer"
-        >
-          <Plus className="h-4 w-4" />
-          Νέος Εντολέας
-        </button>
       </div>
 
       {/* Search */}
@@ -174,22 +162,12 @@ export default function Clients() {
                 <div className="w-14 h-14 rounded-2xl bg-border/5 flex items-center justify-center">
                   <User className="h-7 w-7 opacity-30" />
                 </div>
-                <p className="text-sm">{query ? 'Δεν βρέθηκαν εντολείς.' : 'Δεν υπάρχουν εντολείς ακόμα.'}</p>
-                {!query && (
-                  <button
-                    onClick={() => setShowCreate(true)}
-                    className="text-xs text-primary hover:underline cursor-pointer font-medium"
-                  >
-                    Δημιουργήστε τον πρώτο εντολέα →
-                  </button>
-                )}
+                <p className="text-sm">{query ? 'Δεν βρέθηκαν εντολείς.' : 'Δεν υπάρχουν εντολείς.'}</p>
               </div>
             }
           />
         </div>
       )}
-
-      <NewClientModal open={showCreate} onClose={() => setShowCreate(false)} onSubmit={handleCreate} />
     </div>
   );
 }

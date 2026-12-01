@@ -14,7 +14,8 @@ import NewCallModal from './Calls/modals/NewCallModal';
 import EditCallModal from './Calls/modals/EditCallModal';
 import TaskDetailModal from './Tasks/TaskDetailModal';
 import { CasesLineChart } from './Cases/components/CasesLineChart';
-import { ClientsLineChart } from './Clients/components/ClientsLineChart';
+// Clients disabled — no longer used
+// import { ClientsLineChart } from './Clients/components/ClientsLineChart';
 import TaskForm, { type TaskFormValues } from './Tasks/TaskForm';
 import type { Task } from './Tasks/taskUtils';
 import type { Call } from './Calls/types';
@@ -55,7 +56,7 @@ export default function Dashboard() {
 
   const [tasks, setTasks] = useState<Task[]>([]);
   const [calls, setCalls] = useState<Call[]>([]);
-  const [totalClients, setTotalClients] = useState<number | null>(null);
+  // const [totalClients, setTotalClients] = useState<number | null>(null); // Clients disabled
   const [totalActiveCases, setTotalActiveCases] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [showNewCall, setShowNewCall] = useState(false);
@@ -69,16 +70,16 @@ export default function Dashboard() {
   const load = async () => {
     if (!tenantId) return;
     setLoading(true);
-    const [t, c, { count: clientCount }, { count: activeCaseCount }] = await Promise.all([
+    const [t, c, /* { count: clientCount }, */ { count: activeCaseCount }] = await Promise.all([
       fetchDashboardOpenTasks(tenantId),
       fetchCalls(tenantId),
-      supabase.from('clients').select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId),
+      // supabase.from('clients').select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId), // Clients disabled
       supabase.from('cases').select('id', { count: 'exact', head: true }).eq('tenant_id', tenantId).eq('status', 'active'),
     ]);
 
     setTasks(t);
     setCalls(c);
-    setTotalClients(clientCount ?? 0);
+    // setTotalClients(clientCount ?? 0); // Clients disabled
     setTotalActiveCases(activeCaseCount ?? 0);
     setLoading(false);
   };
@@ -122,6 +123,7 @@ export default function Dashboard() {
 
       {/* ── Row 1: Metric cards side by side ── */}
       <div className="grid grid-cols-2 gap-3">
+        {/* Clients disabled — no longer used
         <MetricCard
           icon={<Users className="h-5 w-5" />}
           label="Σύνολο Εντολέων"
@@ -129,6 +131,7 @@ export default function Dashboard() {
           color="#3b82f6"
           onClick={() => navigate('/clients')}
         />
+        */}
         <MetricCard
           icon={<Briefcase className="h-5 w-5" />}
           label="Ενεργές Υποθέσεις"
@@ -202,7 +205,7 @@ export default function Dashboard() {
               )}
             </Widget>
           )}
-          <ClientsLineChart tenantId={tenantId} />
+          {/* <ClientsLineChart tenantId={tenantId} /> — Clients disabled */}
         </div>
       )}
 
@@ -242,7 +245,7 @@ export default function Dashboard() {
           onSelectTask={setSelectedTask}
           onEditCall={(id) => setEditCall(calls.find(c => c.id === id) ?? null)}
           onDeleteCall={async (id) => { if (!confirm('Διαγραφή γεγονότος; Η ενέργεια δεν αναιρείται.')) return; await deleteCall(id); load(); }}
-          onDeleteTask={async (id) => { if (!confirm('Διαγραφή εργασίας; Η ενέργεια δεν αναιρείται.')) return; await deleteTask(id); load(); }}
+          onDeleteTask={async (id) => { if (!confirm('Διαγραφή εργασίας; Θα μεταφερθεί στις Διαγραμμένες Εργασίες.')) return; await deleteTask(id); load(); }}
         />
       )}
 

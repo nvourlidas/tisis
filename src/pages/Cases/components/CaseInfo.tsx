@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { Pencil, Check, X, ExternalLink, User, Tag, Layers, Globe, Calendar } from 'lucide-react';
 import { updateCase, fetchStages } from '../caseUtils';
-import { fetchClients } from '../../Clients/clientUtils';
-import type { Client } from '../../Clients/types';
+// Clients disabled — no longer used
+// import { fetchClients } from '../../Clients/clientUtils';
+// import type { Client } from '../../Clients/types';
+import ContactPicker, { type PickedContact } from '../../../components/ContactPicker';
 import type { Case, CaseFormData, CaseStage, CaseType } from '../types';
 
 const CASE_TYPES: CaseType[] = ['Αστικό', 'Ποινικό', 'Διοικητικό', 'Εμπορικό'];
@@ -16,28 +18,31 @@ type Props = {
 export default function CaseInfo({ caseData, tenantId, onUpdate }: Props) {
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<Partial<CaseFormData>>({});
-  const [clients, setClients] = useState<Client[]>([]);
+  // const [clients, setClients] = useState<Client[]>([]); // Clients disabled
+  const [contact, setContact] = useState<PickedContact | null>(null);
   const [stages, setStages] = useState<CaseStage[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const usesContact = caseData.uses_contact;
 
   const startEdit = () => {
     setForm({
       code: caseData.code,
       title: caseData.title,
-      client_id: caseData.client_id ?? '',
+      // ...(usesContact ? {} : { client_id: caseData.client_id ?? '' }), // Clients disabled
       status: caseData.status,
       type: caseData.type ?? '',
       stage_id: caseData.stage_id ?? '',
-      description: caseData.description ?? '',
       google_drive_url: caseData.google_drive_url ?? '',
-      notes: caseData.notes ?? '',
+      // New-style cases have no description / notes (they live in the contact's notes)
+      ...(usesContact ? {} : { description: caseData.description ?? '', notes: caseData.notes ?? '' }),
       created_at: caseData.created_at ? caseData.created_at.slice(0, 10) : '',
     });
+    setContact(caseData.contact_id ? { id: caseData.contact_id, name: caseData.contact_name ?? '' } : null);
     setEditing(true);
     setError(null);
     if (tenantId) {
-      fetchClients(tenantId).then(setClients);
+      // if (!usesContact) fetchClients(tenantId).then(setClients); // Clients disabled
       fetchStages(tenantId).then(setStages);
     }
   };
@@ -48,10 +53,25 @@ export default function CaseInfo({ caseData, tenantId, onUpdate }: Props) {
     setSaving(true);
     setError(null);
     try {
-      await updateCase(caseData.id, form);
-      const clientName = clients.find((c) => c.id === form.client_id)?.name ?? caseData.client_name ?? null;
       const stageName = stages.find((s) => s.id === form.stage_id)?.name ?? null;
-      onUpdate({ ...caseData, ...form, client_name: clientName, stage_name: stageName } as Case);
+      if (usesContact) {
+        const payload = { ...form, contact_id: contact?.id ?? '' };
+        await updateCase(caseData.id, payload);
+        const contactChanged = (contact?.id ?? null) !== caseData.contact_id;
+        onUpdate({
+          ...caseData, ...payload,
+          contact_id: contact?.id ?? null,
+          contact_name: contact?.name ?? null,
+          client_name: contact?.name ?? null,
+          client_email: contactChanged ? null : caseData.client_email,
+          stage_name: stageName,
+        } as Case);
+      } else {
+        await updateCase(caseData.id, form);
+        // Clients disabled — client name no longer editable on legacy cases
+        // const clientName = clients.find((c) => c.id === form.client_id)?.name ?? caseData.client_name ?? null;
+        onUpdate({ ...caseData, ...form, stage_name: stageName } as Case);
+      }
       setEditing(false);
     } catch (err: any) {
       setError(err?.message ?? 'Αποτυχία αποθήκευσης.');
@@ -102,10 +122,16 @@ export default function CaseInfo({ caseData, tenantId, onUpdate }: Props) {
             </FormField>
           </div>
           <FormField label="Εντολέας">
-            <select className="select w-full" value={form.client_id ?? ''} onChange={set('client_id')}>
-              <option value="">— Χωρίς εντολέα —</option>
-              {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
+            {usesContact ? (
+              <ContactPicker tenantId={tenantId} value={contact} onChange={setContact} />
+            ) : (
+              // Clients disabled — legacy client dropdown removed, shown read-only
+              // <select className="select w-full" value={form.client_id ?? ''} onChange={set('client_id')}>
+              //   <option value="">— Χωρίς εντολέα —</option>
+              //   {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              // </select>
+              <div className="text-sm text-text-primary py-2">{caseData.client_name ?? '—'}</div>
+            )}
           </FormField>
           <FormField label="Στάδιο">
             <select className="select w-full" value={form.stage_id ?? ''} onChange={set('stage_id')}>
@@ -116,16 +142,20 @@ export default function CaseInfo({ caseData, tenantId, onUpdate }: Props) {
           <FormField label="Google Drive URL">
             <input className="input w-full rounded-xl border-border/15" type="url" value={form.google_drive_url ?? ''} onChange={set('google_drive_url')} placeholder="https://drive.google.com/…" />
           </FormField>
-          <div className="sm:col-span-2">
-            <FormField label="Περιγραφή">
-              <textarea className="input w-full rounded-xl border-border/15 resize-none" rows={3} value={form.description ?? ''} onChange={set('description')} />
-            </FormField>
-          </div>
-          <div className="sm:col-span-2">
-            <FormField label="Σημειώσεις">
-              <textarea className="input w-full rounded-xl border-border/15 resize-none" rows={3} value={form.notes ?? ''} onChange={set('notes')} />
-            </FormField>
-          </div>
+          {!usesContact && (
+            <>
+              <div className="sm:col-span-2">
+                <FormField label="Περιγραφή">
+                  <textarea className="input w-full rounded-xl border-border/15 resize-none" rows={3} value={form.description ?? ''} onChange={set('description')} />
+                </FormField>
+              </div>
+              <div className="sm:col-span-2">
+                <FormField label="Σημειώσεις">
+                  <textarea className="input w-full rounded-xl border-border/15 resize-none" rows={3} value={form.notes ?? ''} onChange={set('notes')} />
+                </FormField>
+              </div>
+            </>
+          )}
         </div>
       </div>
     );

@@ -95,7 +95,7 @@ export default function Tasks() {
   const [showOverdue, setShowOverdue] = useState(false);
 
   const doDeleteTask = async (t: Task) => {
-    if (!confirm('Διαγραφή εργασίας; Η ενέργεια δεν αναιρείται.')) return;
+    if (!confirm('Διαγραφή εργασίας; Θα μεταφερθεί στις Διαγραμμένες Εργασίες.')) return;
     await deleteTask(t.id);
     load(year, month);
   };

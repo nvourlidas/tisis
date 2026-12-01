@@ -89,7 +89,7 @@ export default function CaseTasks({ caseId, tenantId = '', caseCode, clientName 
   };
 
   const doDeleteTask = async (t: CaseTask) => {
-    if (!confirm('Διαγραφή εργασίας; Η ενέργεια δεν αναιρείται.')) return;
+    if (!confirm('Διαγραφή εργασίας; Θα μεταφερθεί στις Διαγραμμένες Εργασίες.')) return;
     await deleteTask(t.id);
     load();
   };

@@ -19,7 +19,15 @@ type Props = {
   initialCaseId?: string;
   initialContactId?: string;
   initialContactName?: string;
+  /** Pre-selected case that the user can still change (unlike initialCaseId, which hides the case picker) */
+  initialCase?: CaseHit;
+  initialDescription?: string;
+  /** Local datetime in YYYY-MM-DDTHH:mm format */
+  initialDateTime?: string;
+  title?: string;
 };
+
+type CaseHit = { id: string; code: string; title: string; client_name?: string };
 
 const nowLocal = () => {
   const d = new Date();
@@ -44,7 +52,7 @@ const empty = (): CallFormData => ({
   created_at: nowLocal(),
 });
 
-export default function NewCallModal({ open, onClose, onCreated, initialPhone, initialCaseId, initialContactId, initialContactName }: Props) {
+export default function NewCallModal({ open, onClose, onCreated, initialPhone, initialCaseId, initialContactId, initialContactName, initialCase, initialDescription, initialDateTime, title }: Props) {
   const { profile } = useAuth();
   const tenantId = profile?.tenant_id ?? '';
 
@@ -69,8 +77,8 @@ export default function NewCallModal({ open, onClose, onCreated, initialPhone, i
   // Case search
   const [showCaseSearch, setShowCaseSearch] = useState(false);
   const [caseQuery, setCaseQuery] = useState('');
-  const [caseOptions, setCaseOptions] = useState<{ id: string; code: string; title: string; client_name?: string }[]>([]);
-  const [selectedCase, setSelectedCase] = useState<{ id: string; code: string; title: string; client_name?: string } | null>(null);
+  const [caseOptions, setCaseOptions] = useState<CaseHit[]>([]);
+  const [selectedCase, setSelectedCase] = useState<CaseHit | null>(null);
   const [searchingCases, setSearchingCases] = useState(false);
 
   const contactInputRef = useRef<HTMLInputElement>(null);
@@ -82,23 +90,30 @@ export default function NewCallModal({ open, onClose, onCreated, initialPhone, i
       const preContact: ContactHit | null = initialContactId && initialContactName
         ? { id: initialContactId, name: initialContactName, phone: phone || null, email: null }
         : null;
-      setForm({ ...empty(), phone, case_id: initialCaseId ?? '', contact_id: initialContactId ?? '' });
+      setForm({
+        ...empty(),
+        phone,
+        case_id: initialCaseId ?? initialCase?.id ?? '',
+        contact_id: initialContactId ?? '',
+        description: initialDescription ?? '',
+        ...(initialDateTime ? { created_at: initialDateTime } : {}),
+      });
       setContactQuery(preContact ? preContact.name : phone);
       setSelectedContact(preContact);
       setContactResults([]);
       setShowContactDrop(false);
-      setSelectedCase(null);
+      setSelectedCase(initialCase ?? null);
       setCaseQuery('');
       setCaseOptions([]);
       setShowCaseSearch(false);
-      setWantsCase(!!initialCaseId);
+      setWantsCase(!!initialCaseId || !!initialCase);
       setError(null);
       setPendingTask(null);
       setShowTaskModal(false);
       setShowNewContactModal(false);
       setTimeout(() => contactInputRef.current?.focus(), 50);
     }
-  }, [open, initialPhone, initialCaseId, initialContactId, initialContactName]);
+  }, [open, initialPhone, initialCaseId, initialContactId, initialContactName, initialCase, initialDescription, initialDateTime]);
 
   // Contact search debounce
   useEffect(() => {
@@ -143,7 +158,7 @@ export default function NewCallModal({ open, onClose, onCreated, initialPhone, i
     setForm((f) => ({ ...f, caller_name: '', contact_id: '' }));
   };
 
-  const selectCase = (c: { id: string; code: string; title: string }) => {
+  const selectCase = (c: CaseHit) => {
     setSelectedCase(c);
     setForm((f) => ({ ...f, case_id: c.id }));
     setShowCaseSearch(false);
@@ -236,7 +251,7 @@ export default function NewCallModal({ open, onClose, onCreated, initialPhone, i
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
       <div className="w-full max-w-lg bg-secondary-background rounded-2xl border border-border/10 shadow-2xl max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between px-6 py-4 border-b border-border/10 sticky top-0 bg-secondary-background z-10">
-          <h2 className="text-base font-semibold text-text-primary">Νέο Γεγονός</h2>
+          <h2 className="text-base font-semibold text-text-primary">{title ?? 'Νέο Γεγονός'}</h2>
           <button onClick={onClose} className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-border/10 text-text-secondary cursor-pointer">
             <X className="h-4 w-4" />
           </button>

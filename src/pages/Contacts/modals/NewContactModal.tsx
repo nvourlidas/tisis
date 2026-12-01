@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { X, Plus } from 'lucide-react';
 import type { ContactFormData } from '../types';
-import { mergeNotesWithAutoBlock } from '../contactUtils';
 
 type Props = {
   open: boolean;
@@ -40,9 +39,7 @@ export default function NewContactModal({ open, onClose, onSubmit, initialPhone,
     setError(null);
     setLoading(true);
     try {
-      const { vat, father_name, mother_name, amka, iban, at, taxis_username, taxis_password } = form;
-      const notes = mergeNotesWithAutoBlock(form.notes, { vat, father_name, mother_name, amka, iban, at, taxis_username, taxis_password });
-      await onSubmit({ ...form, notes });
+      await onSubmit(form);
       setForm(empty);
       setPhoneSlots(1);
       setEmailSlots(1);

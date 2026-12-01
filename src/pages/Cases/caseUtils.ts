@@ -1,9 +1,19 @@
 import { supabase } from '../../lib/supabase';
 import type { Case, CaseFormData, CaseContact, CaseContactEmail, CaseCall, CaseTask, CaseFee, CaseExpense, CaseStatus, CaseStage } from './types';
 
-const CASE_SELECT = '*, clients(name, email), case_stages(name)';
+// cases has a direct FK to contacts (contact_id) plus junction paths (case_contacts, calls, tasks),
+// so the contact embed must name the FK explicitly.
+const CASE_SELECT = '*, clients(name, email), primary_contact:contacts!cases_contact_id_fkey(name, email), case_stages(name)';
 function mapCase(r: any): Case {
-  return { ...r, client_name: r.clients?.name ?? null, client_email: r.clients?.email ?? null, stage_name: r.case_stages?.name ?? null };
+  const { primary_contact, ...rest } = r;
+  return {
+    ...rest,
+    uses_contact: r.uses_contact ?? false,
+    contact_name: primary_contact?.name ?? null,
+    client_name: primary_contact?.name ?? r.clients?.name ?? null,
+    client_email: r.clients?.email ?? primary_contact?.email ?? null,
+    stage_name: r.case_stages?.name ?? null,
+  };
 }
 
 export async function fetchCases(tenantId: string, status?: CaseStatus): Promise<Case[]> {
@@ -39,7 +49,7 @@ export async function fetchCase(id: string): Promise<Case | null> {
 }
 
 export async function searchCases(tenantId: string, query: string): Promise<Case[]> {
-  const [byCase, byClient] = await Promise.all([
+  const [byCase, byClient, byContact] = await Promise.all([
     supabase
       .from('cases')
       .select(CASE_SELECT)
@@ -53,18 +63,30 @@ export async function searchCases(tenantId: string, query: string): Promise<Case
       .eq('tenant_id', tenantId)
       .ilike('name', `%${query}%`)
       .limit(50),
+    supabase
+      .from('contacts')
+      .select('id')
+      .eq('tenant_id', tenantId)
+      .ilike('name', `%${query}%`)
+      .limit(50),
   ]);
   if (byCase.error) throw byCase.error;
   if (byClient.error) throw byClient.error;
+  if (byContact.error) throw byContact.error;
 
   const clientIds = (byClient.data ?? []).map((c: any) => c.id);
+  const contactIds = (byContact.data ?? []).map((c: any) => c.id);
+  const filters = [
+    clientIds.length > 0 ? `client_id.in.(${clientIds.join(',')})` : null,
+    contactIds.length > 0 ? `contact_id.in.(${contactIds.join(',')})` : null,
+  ].filter(Boolean);
   let extra: Case[] = [];
-  if (clientIds.length > 0) {
+  if (filters.length > 0) {
     const { data, error } = await supabase
       .from('cases')
       .select(CASE_SELECT)
       .eq('tenant_id', tenantId)
-      .in('client_id', clientIds)
+      .or(filters.join(','))
       .order('created_at', { ascending: false })
       .limit(30);
     if (error) throw error;
@@ -153,13 +175,25 @@ export async function fetchCaseContacts(caseId: string): Promise<CaseContact[]> 
 }
 
 export async function fetchCaseContactEmails(caseId: string): Promise<CaseContactEmail[]> {
-  const { data, error } = await supabase
-    .from('case_contacts')
-    .select('contacts(name, email, email2, email3, email4)')
-    .eq('case_id', caseId);
-  if (error) throw error;
+  const [links, primary] = await Promise.all([
+    supabase
+      .from('case_contacts')
+      .select('contacts(name, email, email2, email3, email4)')
+      .eq('case_id', caseId),
+    supabase
+      .from('cases')
+      .select('primary_contact:contacts!cases_contact_id_fkey(name, email, email2, email3, email4)')
+      .eq('id', caseId)
+      .maybeSingle(),
+  ]);
+  if (links.error) throw links.error;
+  if (primary.error) throw primary.error;
+  const rows: any[] = [
+    ...((primary.data as any)?.primary_contact ? [{ contacts: (primary.data as any).primary_contact }] : []),
+    ...(links.data ?? []),
+  ];
   const out: CaseContactEmail[] = [];
-  for (const r of (data ?? []) as any[]) {
+  for (const r of rows) {
     const c = r.contacts;
     if (!c) continue;
     for (const email of [c.email, c.email2, c.email3, c.email4]) {
@@ -207,6 +241,7 @@ export async function fetchCaseTasks(caseId: string): Promise<CaseTask[]> {
     .from('tasks')
     .select('id, title, description, due_date, due_time, status, completed_at, created_at, category, extra_data, hours, fee_id')
     .eq('case_id', caseId)
+    .is('deleted_at', null)
     .order('due_date', { ascending: true, nullsFirst: false });
   if (error) throw error;
   return (data ?? []).map((r: any) => ({

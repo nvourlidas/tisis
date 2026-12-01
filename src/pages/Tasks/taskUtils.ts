@@ -110,6 +110,7 @@ export type Task = {
   fee: number | null;
   expenses: TaskExpense[] | null;
   hours: number | null;
+  deleted_at?: string | null;
   // joined
   case_code?: string | null;
   case_title?: string | null;
@@ -120,7 +121,7 @@ export type Task = {
 export async function fetchTask(id: string): Promise<Task | null> {
   const { data, error } = await supabase
     .from('tasks')
-    .select('*, cases(code, title, clients(name))')
+    .select('*, cases(code, title, clients(name), primary_contact:contacts!cases_contact_id_fkey(name))')
     .eq('id', id)
     .single();
   if (error || !data) return null;
@@ -134,8 +135,9 @@ export async function fetchAllTasks(tenantId: string): Promise<Task[]> {
   while (true) {
     const { data, error } = await supabase
       .from('tasks')
-      .select('*, cases(code, title, clients(name))')
+      .select('*, cases(code, title, clients(name), primary_contact:contacts!cases_contact_id_fkey(name))')
       .eq('tenant_id', tenantId)
+      .is('deleted_at', null)
       .order('due_date', { ascending: true, nullsFirst: false })
       .range(from, from + PAGE - 1);
     if (error) throw error;
@@ -153,7 +155,8 @@ function mapTask(r: any): Task {
     due_time: r.due_time ? r.due_time.slice(0, 5) : null,
     case_code: r.cases?.code ?? null,
     case_title: r.cases?.title ?? null,
-    client_name: r.cases?.clients?.name ?? null,
+    // Cases now link to a contact; prefer it over the legacy client.
+    client_name: r.cases?.primary_contact?.name ?? r.cases?.clients?.name ?? null,
     category: r.category ?? null,
     extra_data: r.extra_data ?? null,
     fee: r.fee ?? null,
@@ -181,8 +184,9 @@ export async function fetchTasksForMonth(
   while (true) {
     const { data, error } = await supabase
       .from('tasks')
-      .select('*, cases(code, title, clients(name))')
+      .select('*, cases(code, title, clients(name), primary_contact:contacts!cases_contact_id_fkey(name))')
       .eq('tenant_id', tenantId)
+      .is('deleted_at', null)
       .gte('due_date', monthStart)
       .lte('due_date', monthEnd)
       .order('due_date', { ascending: true })
@@ -199,8 +203,9 @@ export async function fetchTasksForMonth(
   while (true) {
     const { data, error } = await supabase
       .from('tasks')
-      .select('*, cases(code, title, clients(name))')
+      .select('*, cases(code, title, clients(name), primary_contact:contacts!cases_contact_id_fkey(name))')
       .eq('tenant_id', tenantId)
+      .is('deleted_at', null)
       .is('due_date', null)
       .eq('status', 'open')
       .order('created_at', { ascending: false })
@@ -223,8 +228,9 @@ export async function fetchDashboardOpenTasks(tenantId: string): Promise<Task[]>
   const today = new Date().toISOString().slice(0, 10);
   const { data, error } = await supabase
     .from('tasks')
-    .select('*, cases(code, title, clients(name))')
+    .select('*, cases(code, title, clients(name), primary_contact:contacts!cases_contact_id_fkey(name))')
     .eq('tenant_id', tenantId)
+    .is('deleted_at', null)
     .eq('status', 'open')
     .lte('due_date', today)
     .order('due_date', { ascending: true });
@@ -234,8 +240,8 @@ export async function fetchDashboardOpenTasks(tenantId: string): Promise<Task[]>
 
 export async function fetchTaskCounts(tenantId: string): Promise<{ open: number; done: number }> {
   const [{ count: open }, { count: done }] = await Promise.all([
-    supabase.from('tasks').select('*', { count: 'exact', head: true }).eq('tenant_id', tenantId).eq('status', 'open'),
-    supabase.from('tasks').select('*', { count: 'exact', head: true }).eq('tenant_id', tenantId).eq('status', 'done'),
+    supabase.from('tasks').select('*', { count: 'exact', head: true }).eq('tenant_id', tenantId).is('deleted_at', null).eq('status', 'open'),
+    supabase.from('tasks').select('*', { count: 'exact', head: true }).eq('tenant_id', tenantId).is('deleted_at', null).eq('status', 'done'),
   ]);
   return { open: open ?? 0, done: done ?? 0 };
 }
@@ -250,9 +256,48 @@ export async function reopenTask(id: string): Promise<void> {
   if (error) throw error;
 }
 
-export async function deleteTask(id: string): Promise<void> {
-  const { error } = await supabase.functions.invoke('task-delete', { body: { id } });
+// Moves the task to "Deleted tasks" (and removes its Google event). permanent skips the trash.
+export async function deleteTask(id: string, opts?: { permanent?: boolean }): Promise<void> {
+  const { error } = await supabase.functions.invoke('task-delete', { body: { id, permanent: opts?.permanent === true } });
   if (error) throw error;
+}
+
+// --- Deleted tasks (event deleted in Google Calendar → soft-deleted on import) ---
+export async function fetchDeletedTasks(tenantId: string): Promise<Task[]> {
+  const PAGE = 1000;
+  let all: any[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase
+      .from('tasks')
+      .select('*, cases(code, title, clients(name), primary_contact:contacts!cases_contact_id_fkey(name))')
+      .eq('tenant_id', tenantId)
+      .not('deleted_at', 'is', null)
+      .order('deleted_at', { ascending: false })
+      .range(from, from + PAGE - 1);
+    if (error) throw error;
+    all = all.concat(data ?? []);
+    if (!data || data.length < PAGE) break;
+  }
+  return all.map(mapTask);
+}
+
+export async function restoreTask(id: string): Promise<void> {
+  const { error } = await supabase.functions.invoke('task-restore', { body: { id } });
+  if (error) throw error;
+}
+
+// Permanent delete of many tasks at once. Their Google events are already gone, so no
+// calendar sync is needed — task_links/task_payments rows go with them via the FK cascade.
+export async function purgeDeletedTasks(tenantId: string, ids: string[]): Promise<void> {
+  for (let i = 0; i < ids.length; i += 200) {
+    const { error } = await supabase
+      .from('tasks')
+      .delete()
+      .eq('tenant_id', tenantId)
+      .not('deleted_at', 'is', null)
+      .in('id', ids.slice(i, i + 200));
+    if (error) throw error;
+  }
 }
 
 export async function updateTaskHours(id: string, hours: number | null): Promise<void> {
@@ -282,8 +327,9 @@ export async function searchFullTasks(tenantId: string, query: string): Promise<
   const [taskRes, caseRes] = await Promise.all([
     supabase
       .from('tasks')
-      .select('*, cases(code, title, clients(name))')
+      .select('*, cases(code, title, clients(name), primary_contact:contacts!cases_contact_id_fkey(name))')
       .eq('tenant_id', tenantId)
+      .is('deleted_at', null)
       .or(`title.ilike.%${query}%,description.ilike.%${query}%`)
       .order('due_date', { ascending: true, nullsFirst: false }),
     supabase
@@ -300,8 +346,9 @@ export async function searchFullTasks(tenantId: string, query: string): Promise<
   if (caseIds.length > 0) {
     const { data, error } = await supabase
       .from('tasks')
-      .select('*, cases(code, title, clients(name))')
+      .select('*, cases(code, title, clients(name), primary_contact:contacts!cases_contact_id_fkey(name))')
       .eq('tenant_id', tenantId)
+      .is('deleted_at', null)
       .in('case_id', caseIds)
       .order('due_date', { ascending: true, nullsFirst: false });
     if (error) throw error;
@@ -329,6 +376,7 @@ export async function searchTasks(tenantId: string, query: string, excludeId?: s
     .from('tasks')
     .select('id, title, due_date, status, category')
     .eq('tenant_id', tenantId)
+    .is('deleted_at', null)
     .ilike('title', `%${query}%`)
     .limit(20);
   if (excludeId) q = q.neq('id', excludeId);
@@ -346,22 +394,22 @@ export async function fetchLinkedTasksFull(taskId: string): Promise<Task[]> {
   const [fwd, rev] = await Promise.all([
     supabase
       .from('task_links')
-      .select('linked_task:tasks!task_links_linked_task_id_fkey(*, cases(code, title, clients(name)))')
+      .select('linked_task:tasks!task_links_linked_task_id_fkey(*, cases(code, title, clients(name), primary_contact:contacts!cases_contact_id_fkey(name)))')
       .eq('task_id', taskId),
     supabase
       .from('task_links')
-      .select('task:tasks!task_links_task_id_fkey(*, cases(code, title, clients(name)))')
+      .select('task:tasks!task_links_task_id_fkey(*, cases(code, title, clients(name), primary_contact:contacts!cases_contact_id_fkey(name)))')
       .eq('linked_task_id', taskId),
   ]);
   const seen = new Set<string>();
   const results: Task[] = [];
   for (const r of fwd.data ?? []) {
     const t = mapTask(r.linked_task);
-    if (!seen.has(t.id)) { seen.add(t.id); results.push(t); }
+    if (!t.deleted_at && !seen.has(t.id)) { seen.add(t.id); results.push(t); }
   }
   for (const r of rev.data ?? []) {
     const t = mapTask(r.task);
-    if (!seen.has(t.id)) { seen.add(t.id); results.push(t); }
+    if (!t.deleted_at && !seen.has(t.id)) { seen.add(t.id); results.push(t); }
   }
   return results;
 }
@@ -370,14 +418,15 @@ export async function fetchLinkedTasks(taskId: string): Promise<LinkedTask[]> {
   const [fwd, rev] = await Promise.all([
     supabase
       .from('task_links')
-      .select('linked_task:tasks!task_links_linked_task_id_fkey(id, title, due_date, status, category)')
+      .select('linked_task:tasks!task_links_linked_task_id_fkey(id, title, due_date, status, category, deleted_at)')
       .eq('task_id', taskId),
     supabase
       .from('task_links')
-      .select('task:tasks!task_links_task_id_fkey(id, title, due_date, status, category)')
+      .select('task:tasks!task_links_task_id_fkey(id, title, due_date, status, category, deleted_at)')
       .eq('linked_task_id', taskId),
   ]);
-  const seen = new Set<string>();
+  const seen = new Set<string>([...(fwd.data ?? []).map((r: any) => r.linked_task), ...(rev.data ?? []).map((r: any) => r.task)]
+    .filter((t: any) => t?.deleted_at).map((t: any) => t.id));
   const toLinkedTask = (r: any, key: string): LinkedTask => {
     const t = r[key];
     return { id: t.id, title: t.title, due_date: t.due_date ? t.due_date.slice(0, 10) : null, status: t.status, category: t.category ?? null };

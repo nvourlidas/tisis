@@ -1,0 +1,38 @@
+{
+  "version": "5",
+  "redirects": {
+    "https://esm.sh/@supabase/supabase-js@2": "https://esm.sh/@supabase/supabase-js@2.81.1"
+  },
+  "remote": {
+    "https://esm.sh/@supabase/supabase-js@2.81.1": "bae1ab984623f88e3a3d7552b04f7c9c56978057d8db8cd90726f77c79161713"
+  },
+  "workspace": {
+    "packageJson": {
+      "dependencies": [
+        "npm:@eslint/js@^9.36.0",
+        "npm:@supabase/supabase-js@^2.77.0",
+        "npm:@tailwindcss/postcss@^4.1.16",
+        "npm:@types/node@^24.6.0",
+        "npm:@types/react-dom@^19.2.2",
+        "npm:@types/react@^19.2.2",
+        "npm:@vitejs/plugin-react@^5.0.4",
+        "npm:autoprefixer@^10.4.23",
+        "npm:clsx@^2.1.1",
+        "npm:eslint-plugin-react-hooks@^5.2.0",
+        "npm:eslint-plugin-react-refresh@~0.4.22",
+        "npm:eslint@^9.36.0",
+        "npm:globals@^16.4.0",
+        "npm:lucide-react@0.553",
+        "npm:postcss@^8.5.6",
+        "npm:react-dom@^19.2.0",
+        "npm:react-router-dom@^7.9.5",
+        "npm:react@^19.2.0",
+        "npm:recharts@^3.8.1",
+        "npm:tailwindcss@^4.1.18",
+        "npm:typescript-eslint@^8.45.0",
+        "npm:typescript@~5.9.3",
+        "npm:vite@^7.1.7"
+      ]
+    }
+  }
+}

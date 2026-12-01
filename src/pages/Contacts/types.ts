@@ -25,11 +25,16 @@ export type Contact = {
   at: string | null;
   taxis_username: string | null;
   taxis_password: string | null;
+  /** Extra Google Contacts custom fields. null = not yet pulled from Google. */
+  custom_fields: CustomField[] | null;
   is_client: boolean;
   created_at: string;
 };
 
+export type CustomField = { key: string; value: string };
+
 export type ContactFormData = {
+  custom_fields?: CustomField[];
   name: string;
   phone: string;
   phone2: string;

@@ -93,10 +93,85 @@ async function upsertCallEvents(supabase: any, tenantId: string, items: any[]): 
   return data ?? 0
 }
 
+// Must mirror TASK_CATEGORIES in src/pages/Tasks/taskUtils.ts
+const TASK_CATEGORIES: Record<string, string> = {
+  legal_act: 'Νομικές Πράξεις',
+  lawsuit: 'Αγωγή/Αίτηση/Προσφυγή/κτλ.',
+  extrajudicial: 'Εξωδικαστικές Ενέργειες',
+  appointment: 'Επαγγελματικά Ραντεβού',
+  file_work: 'Εργασία Φακέλου',
+  court: 'Δικαστήριο',
+}
+
+// Latin letters that look identical to Greek capitals — codes typed in Google Calendar
+// on a Latin keyboard ("A295") should still match the Greek code ("Α295").
+const LATIN_TO_GREEK: Record<string, string> = {
+  A: 'Α', B: 'Β', E: 'Ε', H: 'Η', I: 'Ι', K: 'Κ', M: 'Μ', N: 'Ν',
+  O: 'Ο', P: 'Ρ', T: 'Τ', X: 'Χ', Y: 'Υ', Z: 'Ζ',
+}
+
+// Case/accent-insensitive key: strips diacritics and Greek numeral marks (΄ ʹ ' ’).
+function normKey(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/[̀-ͯ΄ʹ'’`]/g, '')
+    .trim()
+    .toUpperCase()
+    .replace(/[A-Z]/g, (ch) => LATIN_TO_GREEK[ch] ?? ch)
+}
+
+const CATEGORY_BY_KEY = new Map(Object.entries(TASK_CATEGORIES).map(([k, label]) => [normKey(label), k]))
+
+type CaseRef = { id: string; code: string }
+
+async function loadCaseIndex(supabase: any, tenantId: string): Promise<Map<string, CaseRef>> {
+  const index = new Map<string, CaseRef>()
+  const pageSize = 1000
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await supabase
+      .from('cases')
+      .select('id, code')
+      .eq('tenant_id', tenantId)
+      .range(from, from + pageSize - 1)
+    if (error) throw new Error(error.message)
+    for (const c of data ?? []) if (c.code) index.set(normKey(c.code), c)
+    if (!data || data.length < pageSize) break
+  }
+  return index
+}
+
+// Event titles follow the app's own task-title format: "<case code> - <category> - <rest>"
+// (category optional). When the leading segments match an existing case / category, link
+// them and rebuild the title with the canonical prefix — exactly what TaskForm's
+// buildTitlePrefix produces — so the form recognises the prefix instead of prepending it again.
+function parseEventTitle(summary: string, caseIndex: Map<string, CaseRef>) {
+  const parts = summary.split(' - ')
+  let caseRef: CaseRef | null = null
+  let category: string | null = null
+  let i = 0
+
+  if (parts.length > 1) {
+    caseRef = caseIndex.get(normKey(parts[0])) ?? null
+    if (caseRef) i = 1
+  }
+  // Category may be the last segment ("1005 - Δικαστήριο"), or the only one when it follows a case.
+  if (parts.length > i && (caseRef || parts.length > 1)) {
+    category = CATEGORY_BY_KEY.get(normKey(parts[i])) ?? null
+    if (category) i += 1
+  }
+
+  if (!caseRef && !category) return { title: summary, case_id: null, category: null }
+
+  const prefix = [caseRef?.code, category ? TASK_CATEGORIES[category] : null].filter(Boolean).join(' - ')
+  const rest = parts.slice(i).join(' - ').trim()
+  return { title: rest ? `${prefix} - ${rest}` : prefix, case_id: caseRef?.id ?? null, category }
+}
+
 async function processPage(
   supabase: any,
   tenantId: string,
   items: any[],
+  caseIndex: Map<string, CaseRef>,
 ): Promise<number> {
   // Defensive net for events created before source-tagging existed: also exclude any
   // event id that's already linked to a call.
@@ -119,27 +194,35 @@ async function processPage(
   const toUpsert = relevant.filter((e) => e.status !== 'cancelled' && e.summary)
   const toCancelIds = relevant.filter((e) => e.status === 'cancelled').map((e) => e.id)
 
+  // Deleted in Google → soft-delete (hidden, recoverable from the "Deleted tasks" page).
+  // Status is left untouched so a restore brings the task back exactly as it was.
   if (toCancelIds.length > 0) {
     await supabase
       .from('tasks')
-      .update({ status: 'done' })
+      .update({ deleted_at: new Date().toISOString() })
       .eq('tenant_id', tenantId)
       .in('google_event_id', toCancelIds)
+      .is('deleted_at', null)
   }
 
   if (toUpsert.length === 0) return callsUpdated
 
   // Single SQL upsert: inserts new events, updates content fields on existing ones.
-  // ON CONFLICT only touches title/description/due_date/due_time — never status.
+  // ON CONFLICT never touches status, and only fills case_id/category when still empty.
   const { data, error } = await supabase.rpc('upsert_google_tasks', {
     p_tenant_id: tenantId,
-    p_events: toUpsert.map((e) => ({
-      google_event_id: e.id,
-      title: e.summary,
-      description: e.description ?? null,
-      due_date: extractDate(e),
-      due_time: extractTime(e),
-    })),
+    p_events: toUpsert.map((e) => {
+      const parsed = parseEventTitle(e.summary, caseIndex)
+      return {
+        google_event_id: e.id,
+        title: parsed.title,
+        case_id: parsed.case_id,
+        category: parsed.category,
+        description: e.description ?? null,
+        due_date: extractDate(e),
+        due_time: extractTime(e),
+      }
+    }),
   })
   if (error) throw new Error(error.message)
 
@@ -156,6 +239,7 @@ async function syncCalendar(
   let pageToken: string | undefined
   let nextSyncToken: string | undefined
   let totalImported = 0
+  const caseIndex = await loadCaseIndex(supabase, tenantId)
 
   // For full sync, only go back 5 years — existing rows are already in DB.
   // Subsequent runs use syncToken and only fetch changes (fast).
@@ -183,7 +267,7 @@ async function syncCalendar(
 
     // Process and upsert this page immediately — keeps memory flat
     if ((data.items ?? []).length > 0) {
-      totalImported += await processPage(supabase, tenantId, data.items)
+      totalImported += await processPage(supabase, tenantId, data.items, caseIndex)
     }
 
     pageToken = data.nextPageToken

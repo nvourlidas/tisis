@@ -2,13 +2,14 @@ import type { LucideIcon } from 'lucide-react';
 import {
   LayoutDashboard,
   Settings,
-  Users,
+  // Users, // Clients disabled
   Briefcase,
   BookUser,
   Phone,
   CheckSquare,
   TrendingUp,
   Clock,
+  Trash2,
 } from 'lucide-react';
 
 export type PlanTier = 'free' | 'starter' | 'pro';
@@ -52,10 +53,12 @@ export const NAV: NavEntry[] = [
   { type: 'item', label: 'Πίνακας Ελέγχου', to: '/', end: true, icon: LayoutDashboard },
   { type: 'item', label: 'Ημερολόγιο', to: '/tasks', icon: CheckSquare },
   { type: 'item', label: 'Υποθέσεις', to: '/cases', icon: Briefcase },
-  { type: 'item', label: 'Εντολείς', to: '/clients', icon: Users },
+  // Clients disabled — no longer used
+  // { type: 'item', label: 'Εντολείς', to: '/clients', icon: Users },
   { type: 'item', label: 'Επαφές', to: '/contacts', icon: BookUser },
   { type: 'item', label: 'Γεγονότα', to: '/calls', icon: Phone },
   { type: 'item', label: 'Οικονομικά', to: '/finances', icon: TrendingUp },
+  { type: 'item', label: 'Διαγραμμένες Εργασίες', to: '/tasks/deleted', icon: Trash2 },
 
   { type: 'section', title: 'Ρυθμίσεις' },
   {

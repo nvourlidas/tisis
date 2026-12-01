@@ -20,7 +20,39 @@ type GoogleContact = {
   birthdate: string | null;
   address: string | null;
   notes: string | null;
-};
+  custom_fields: { key: string; value: string }[];
+} & Record<CustomCol, string | null>;
+
+// Must match CUSTOM_FIELDS / RELATION_FIELDS in supabase/functions/google-contact-sync
+const CUSTOM_FIELDS = {
+  vat: 'ΑΦΜ',
+  amka: 'ΑΜΚΑ',
+  iban: 'IBAN',
+  at: 'ΑΤ',
+  taxis_username: 'TAXISnet χρήστης',
+  taxis_password: 'TAXISnet κωδικός',
+} as const;
+const RELATION_FIELDS = { father_name: 'father', mother_name: 'mother' } as const;
+type CustomCol = keyof typeof CUSTOM_FIELDS | keyof typeof RELATION_FIELDS;
+
+const KNOWN_LABELS = new Set<string>(Object.values(CUSTOM_FIELDS));
+
+/** Google custom fields that have no dedicated TISIS column */
+function parseOtherCustomFields(p: any): { key: string; value: string }[] {
+  return (p.userDefined ?? [])
+    .map((u: any) => ({ key: (u.key ?? '').trim(), value: (u.value ?? '').trim() }))
+    .filter((u: { key: string; value: string }) => u.key && u.value && !KNOWN_LABELS.has(u.key));
+}
+
+function parseCustomFields(p: any): Record<CustomCol, string | null> {
+  const out = {} as Record<CustomCol, string | null>;
+  const ud = new Map<string, string>((p.userDefined ?? []).map((u: any) => [u.key, u.value?.trim()]));
+  for (const [col, key] of Object.entries(CUSTOM_FIELDS)) out[col as CustomCol] = ud.get(key) || null;
+  for (const [col, type] of Object.entries(RELATION_FIELDS)) {
+    out[col as CustomCol] = (p.relations ?? []).find((r: any) => r.type === type)?.person?.trim() || null;
+  }
+  return out;
+}
 
 type ImportStatus = 'idle' | 'fetching' | 'ready' | 'importing' | 'done' | 'error' | 'no_token';
 
@@ -43,7 +75,7 @@ async function fetchGoogleContacts(token: string): Promise<GoogleContact[]> {
 
   do {
     const url = new URL('https://people.googleapis.com/v1/people/me/connections');
-    url.searchParams.set('personFields', 'names,emailAddresses,phoneNumbers,organizations,urls,birthdays,addresses,biographies');
+    url.searchParams.set('personFields', 'names,emailAddresses,phoneNumbers,organizations,urls,birthdays,addresses,biographies,userDefined,relations');
     url.searchParams.set('pageSize', '1000');
     if (pageToken) url.searchParams.set('pageToken', pageToken);
 
@@ -74,7 +106,9 @@ async function fetchGoogleContacts(token: string): Promise<GoogleContact[]> {
         website: p.urls?.[0]?.value?.trim() ?? null,
         birthdate: parseBirthday(p.birthdays?.[0]),
         address: p.addresses?.[0]?.streetAddress?.trim() ?? null,
-        notes: p.biographies?.[0]?.value?.trim() ?? null,
+        notes: p.biographies?.[0]?.value?.trim() || null,
+        ...parseCustomFields(p),
+        custom_fields: parseOtherCustomFields(p),
       });
     }
     pageToken = json.nextPageToken;
@@ -176,7 +210,7 @@ export default function GoogleImportModal({ open, onClose, onImported }: Props) 
     }
 
     for (const { id, c } of toBackfill) {
-      const update: Record<string, string | null> = { google_contact_id: c.resourceName };
+      const update: Record<string, unknown> = { google_contact_id: c.resourceName, custom_fields: c.custom_fields };
       if (c.phone2) update.phone2 = c.phone2;
       if (c.phone3) update.phone3 = c.phone3;
       if (c.phone4) update.phone4 = c.phone4;
@@ -184,6 +218,9 @@ export default function GoogleImportModal({ open, onClose, onImported }: Props) 
       if (c.email3) update.email3 = c.email3;
       if (c.email4) update.email4 = c.email4;
       if (c.birthdate) update.birthdate = c.birthdate;
+      for (const col of [...Object.keys(CUSTOM_FIELDS), ...Object.keys(RELATION_FIELDS)] as CustomCol[]) {
+        if (c[col]) update[col] = c[col];
+      }
       await supabase.from('contacts').update(update).eq('id', id);
     }
 
@@ -206,6 +243,15 @@ export default function GoogleImportModal({ open, onClose, onImported }: Props) 
       birthdate: c.birthdate,
       address: c.address,
       notes: c.notes,
+      vat: c.vat,
+      amka: c.amka,
+      iban: c.iban,
+      at: c.at,
+      taxis_username: c.taxis_username,
+      taxis_password: c.taxis_password,
+      father_name: c.father_name,
+      mother_name: c.mother_name,
+      custom_fields: c.custom_fields,
       google_contact_id: c.resourceName,
     }));
 

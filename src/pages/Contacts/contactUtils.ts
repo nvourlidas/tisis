@@ -1,33 +1,7 @@
 import { supabase } from '../../lib/supabase';
 import type { Contact, ContactFormData, ContactCase } from './types';
-import type { Client } from '../Clients/types';
+// import type { Client } from '../Clients/types'; // Clients disabled
 
-const AUTO_NOTES_SEPARATOR = '\n\n--- Στοιχεία TISIS ---';
-
-type NonGoogleFields = {
-  vat?: string; father_name?: string; mother_name?: string;
-  amka?: string; iban?: string; at?: string;
-  taxis_username?: string; taxis_password?: string;
-};
-
-function buildAutoNotesBlock(fields: NonGoogleFields): string {
-  const lines: string[] = [];
-  if (fields.vat) lines.push(`ΑΦΜ: ${fields.vat}`);
-  if (fields.amka) lines.push(`ΑΜΚΑ: ${fields.amka}`);
-  if (fields.iban) lines.push(`IBAN: ${fields.iban}`);
-  if (fields.at) lines.push(`ΑΤ: ${fields.at}`);
-  if (fields.father_name) lines.push(`Πατρώνυμο: ${fields.father_name}`);
-  if (fields.mother_name) lines.push(`Μητρώνυμο: ${fields.mother_name}`);
-  if (fields.taxis_username) lines.push(`TAXISnet χρήστης: ${fields.taxis_username}`);
-  if (fields.taxis_password) lines.push(`TAXISnet κωδικός: ${fields.taxis_password}`);
-  return lines.length ? AUTO_NOTES_SEPARATOR + '\n' + lines.join('\n') : '';
-}
-
-export function mergeNotesWithAutoBlock(manualNotes: string, fields: NonGoogleFields): string {
-  const stripped = manualNotes.split(AUTO_NOTES_SEPARATOR)[0].trimEnd();
-  const block = buildAutoNotesBlock(fields);
-  return block ? stripped + block : stripped;
-}
 
 export async function fetchContacts(tenantId: string): Promise<Contact[]> {
   const BATCH = 1000;
@@ -71,20 +45,43 @@ export async function searchContacts(tenantId: string, query: string): Promise<C
 }
 
 export async function fetchContactCases(contactId: string): Promise<ContactCase[]> {
-  const { data, error } = await supabase
-    .from('case_contacts')
-    .select('case_id, role, cases(code, title, status)')
-    .eq('contact_id', contactId);
-  if (error) throw error;
-  return (data ?? []).map((row: any) => ({
-    case_id: row.case_id,
-    code: row.cases?.code ?? '',
-    title: row.cases?.title ?? '',
-    status: row.cases?.status ?? '',
-    role: row.role ?? null,
+  const [primary, links] = await Promise.all([
+    // New-style cases: this contact is the case's Εντολέας (cases.contact_id)
+    supabase
+      .from('cases')
+      .select('id, code, title, status')
+      .eq('contact_id', contactId)
+      .order('created_at', { ascending: false }),
+    // Legacy cases: linked through case_contacts with a role
+    supabase
+      .from('case_contacts')
+      .select('case_id, role, cases(code, title, status)')
+      .eq('contact_id', contactId),
+  ]);
+  if (primary.error) throw primary.error;
+  if (links.error) throw links.error;
+  const out: ContactCase[] = (primary.data ?? []).map((c: any) => ({
+    case_id: c.id,
+    code: c.code ?? '',
+    title: c.title ?? '',
+    status: c.status ?? '',
+    role: 'Εντολέας',
   }));
+  const seen = new Set(out.map((c) => c.case_id));
+  for (const row of (links.data ?? []) as any[]) {
+    if (seen.has(row.case_id)) continue;
+    out.push({
+      case_id: row.case_id,
+      code: row.cases?.code ?? '',
+      title: row.cases?.title ?? '',
+      status: row.cases?.status ?? '',
+      role: row.role ?? null,
+    });
+  }
+  return out;
 }
 
+/* Clients disabled — no longer used
 export async function fetchLinkedClient(contactId: string): Promise<Client | null> {
   const { data, error } = await supabase
     .from('clients')
@@ -94,6 +91,7 @@ export async function fetchLinkedClient(contactId: string): Promise<Client | nul
   if (error) throw error;
   return data;
 }
+*/
 
 export async function createContact(_tenantId: string, form: ContactFormData): Promise<Contact> {
   const { data, error } = await supabase.functions.invoke('contact-create', { body: form });
@@ -111,6 +109,7 @@ export async function deleteContact(id: string): Promise<void> {
   if (error) throw error;
 }
 
+/* Clients disabled — no longer used
 export async function promoteContactToClient(contact: Contact): Promise<Client> {
   const { data, error } = await supabase.functions.invoke('client-create', {
     body: {
@@ -136,3 +135,4 @@ export async function promoteContactToClient(contact: Contact): Promise<Client> 
   if (error) throw error;
   return data;
 }
+*/

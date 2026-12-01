@@ -41,13 +41,6 @@ Deno.serve(async (req) => {
         Object.entries(sanitized).filter(([k]) => SHARED_FIELDS.includes(k))
       )
       if (Object.keys(contactPatch).length > 0) {
-        // Fetch google_contact_id for the Google sync
-        const { data: contact } = await supabase
-          .from('contacts')
-          .select('google_contact_id')
-          .eq('id', existing.contact_id)
-          .maybeSingle()
-
         await supabase
           .from('contacts')
           .update(contactPatch)
@@ -60,26 +53,9 @@ Deno.serve(async (req) => {
           await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/google-contact-sync`, {
             method: 'POST',
             headers: { Authorization: authHeader, 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              action: 'update',
-              contactId: existing.contact_id,
-              name: sanitized.name ?? null,
-              phone: sanitized.phone ?? null,
-              phone2: sanitized.phone2 ?? null,
-              phone3: sanitized.phone3 ?? null,
-              phone4: sanitized.phone4 ?? null,
-              email: sanitized.email ?? null,
-              email2: sanitized.email2 ?? null,
-              email3: sanitized.email3 ?? null,
-              email4: sanitized.email4 ?? null,
-              organization: sanitized.organization ?? null,
-              job_title: sanitized.job_title ?? null,
-              website: sanitized.website ?? null,
-              birthdate: sanitized.birthdate ?? null,
-              address: sanitized.address ?? null,
-              notes: sanitized.notes ?? null,
-              resourceName: contact?.google_contact_id ?? null,
-            }),
+                // google-contact-sync reads the saved contact row itself, so partial client
+            // edits no longer blank out the other Google fields
+            body: JSON.stringify({ action: 'update', contactId: existing.contact_id }),
           })
         } catch (e: any) {
           console.warn('Google sync failed:', e.message)

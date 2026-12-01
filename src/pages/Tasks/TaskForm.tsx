@@ -152,14 +152,29 @@ function buildTitlePrefix(caseCode: string | undefined, _clientName: string | un
   return parts.length ? parts.join(' - ') + ' - ' : '';
 }
 
+// Removes a leading case code and/or category label already typed into the title (e.g. a
+// task imported from Google Calendar, or a saved title whose trailing " - " was trimmed), so
+// the prefix shown beside the input isn't duplicated in the saved title.
+function stripTitlePrefix(title: string, caseCode: string | undefined, cat: TaskCategory | ''): string {
+  let rest = title;
+  for (const seg of [caseCode, cat ? TASK_CATEGORIES[cat] : undefined]) {
+    if (!seg) continue;
+    const trimmed = rest.trimStart();
+    if (trimmed.toLocaleLowerCase() === seg.toLocaleLowerCase() || trimmed.toLocaleLowerCase() === (seg + ' -').toLocaleLowerCase()) {
+      rest = '';
+    } else if (trimmed.toLocaleLowerCase().startsWith((seg + ' - ').toLocaleLowerCase())) {
+      rest = trimmed.slice(seg.length + 3);
+    }
+  }
+  return rest;
+}
+
 export default function TaskForm({ tenantId, initial, hideCaseField, hideLinkedTasks, saving, error, onSubmit, onCancel, submitLabel = 'Δημιουργία' }: Props) {
   const initPrefix = buildTitlePrefix(initial?.case_code, initial?.case_client_name, initial?.category ?? '');
-  const initBody = (initial?.title ?? '').startsWith(initPrefix)
-    ? (initial?.title ?? '').slice(initPrefix.length)
-    : (initial?.title ?? '');
+  const initBody = stripTitlePrefix(initial?.title ?? '', initial?.case_code, initial?.category ?? '');
   const [titleBody, setTitleBody] = useState(initBody);
   const [titlePrefix, setTitlePrefix] = useState(initPrefix);
-  const title = titlePrefix + titleBody;
+  const title = titleBody.trim() ? titlePrefix + titleBody : titlePrefix.replace(/ - $/, '');
 
   const initExtra = initial?.extra_data;
   const initCategory = initial?.category ?? '';
@@ -258,6 +273,7 @@ export default function TaskForm({ tenantId, initial, hideCaseField, hideLinkedT
     setCaseQuery('');
     setCaseOptions([]);
     setTitlePrefix(buildTitlePrefix(c.code, c.client_name, category));
+    setTitleBody(b => stripTitlePrefix(b, c.code, category));
   };
 
   const clearCase = () => {
@@ -313,7 +329,7 @@ export default function TaskForm({ tenantId, initial, hideCaseField, hideLinkedT
               Καμία
             </button>
             {(Object.keys(TASK_CATEGORIES) as TaskCategory[]).map(cat => (
-              <button key={cat} type="button" onClick={() => { setCategory(cat); setTitlePrefix(buildTitlePrefix(selectedCase?.code, selectedCase?.client_name, cat)); }}
+              <button key={cat} type="button" onClick={() => { setCategory(cat); setTitlePrefix(buildTitlePrefix(selectedCase?.code, selectedCase?.client_name, cat)); setTitleBody(b => stripTitlePrefix(b, selectedCase?.code, cat)); }}
                 className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${category === cat ? 'bg-primary text-white' : 'bg-white/5 text-text-secondary hover:bg-white/10'}`}>
                 {TASK_CATEGORIES[cat]}
               </button>

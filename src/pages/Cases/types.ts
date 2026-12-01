@@ -13,6 +13,10 @@ export type Case = {
   id: string;
   tenant_id: string;
   client_id: string | null;
+  /** Primary contact — used by new-style cases (uses_contact = true) instead of client_id */
+  contact_id: string | null;
+  /** false = legacy case (client + case_contacts with roles), true = linked to a single contact */
+  uses_contact: boolean;
   code: string;
   title: string;
   status: CaseStatus;
@@ -24,8 +28,10 @@ export type Case = {
   type: CaseType | null;
   created_at: string;
   // joined
+  /** Display name of the "Εντολέας": client name for legacy cases, contact name for new ones */
   client_name?: string | null;
   client_email?: string | null;
+  contact_name?: string | null;
   stage_name?: string | null;
 };
 
@@ -33,6 +39,7 @@ export type CaseFormData = {
   code: string;
   title: string;
   client_id: string;
+  contact_id: string;
   status: CaseStatus;
   type: CaseType | '';
   stage_id: string;

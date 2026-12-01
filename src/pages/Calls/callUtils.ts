@@ -64,32 +64,38 @@ export async function searchCasesForCall(
   tenantId: string,
   query: string,
 ): Promise<{ id: string; code: string; title: string; client_name?: string }[]> {
+  const SELECT = 'id, code, title, clients(name), primary_contact:contacts!cases_contact_id_fkey(name)';
+
   // Search by case code/title
   const { data: byCase } = await supabase
     .from('cases')
-    .select('id, code, title, clients(name)')
+    .select(SELECT)
     .eq('tenant_id', tenantId)
     .or(`code.ilike.%${query}%,title.ilike.%${query}%`)
     .neq('status', 'closed')
     .order('created_at', { ascending: false })
     .limit(10);
 
-  // Search by client name
-  const { data: clientMatches } = await supabase
-    .from('clients')
-    .select('id')
-    .eq('tenant_id', tenantId)
-    .ilike('name', `%${query}%`)
-    .limit(10);
+  // Search by client name (legacy cases) and contact name (new cases)
+  const [{ data: clientMatches }, { data: contactMatches }] = await Promise.all([
+    supabase.from('clients').select('id').eq('tenant_id', tenantId).ilike('name', `%${query}%`).limit(10),
+    supabase.from('contacts').select('id').eq('tenant_id', tenantId).ilike('name', `%${query}%`).limit(10),
+  ]);
+
+  const clientIds = (clientMatches ?? []).map((c: any) => c.id);
+  const contactIds = (contactMatches ?? []).map((c: any) => c.id);
+  const filters = [
+    clientIds.length > 0 ? `client_id.in.(${clientIds.join(',')})` : null,
+    contactIds.length > 0 ? `contact_id.in.(${contactIds.join(',')})` : null,
+  ].filter(Boolean);
 
   let byClient: typeof byCase = [];
-  if (clientMatches && clientMatches.length > 0) {
-    const clientIds = clientMatches.map((c: any) => c.id);
+  if (filters.length > 0) {
     const { data } = await supabase
       .from('cases')
-      .select('id, code, title, clients(name)')
+      .select(SELECT)
       .eq('tenant_id', tenantId)
-      .in('client_id', clientIds)
+      .or(filters.join(','))
       .neq('status', 'closed')
       .order('created_at', { ascending: false })
       .limit(10);
@@ -106,7 +112,7 @@ export async function searchCasesForCall(
       id: row.id,
       code: row.code,
       title: row.title,
-      client_name: (row as any).clients?.name ?? undefined,
+      client_name: (row as any).primary_contact?.name ?? (row as any).clients?.name ?? undefined,
     });
   }
   return merged.slice(0, 10);

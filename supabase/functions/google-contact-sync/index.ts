@@ -53,33 +53,107 @@ async function getAccessToken(refreshToken: string): Promise<string> {
   return data.access_token
 }
 
-const AUTO_SEP = '\n\n--- Στοιχεία TISIS ---'
-function stripAutoBlock(notes: string | null | undefined): string | null {
-  if (!notes) return null
-  const stripped = notes.split(AUTO_SEP)[0].trimEnd()
-  return stripped || null
+// Notes are synced as-is (the "--- Στοιχεία TISIS ---" section is kept on both sides).
+function cleanNotes(notes: string | null | undefined): string | null {
+  return notes?.trimEnd() || null
 }
 
-function buildPersonBody(name: string, phone: string | null, phone2: string | null, phone3: string | null, phone4: string | null, email: string | null, email2: string | null, email3: string | null, email4: string | null, organization?: string | null, job_title?: string | null, website?: string | null, birthdate?: string | null, address?: string | null, notes?: string | null) {
+// TISIS column → Google Contacts custom field label ("userDefined" in the People API)
+const CUSTOM_FIELDS = {
+  vat: 'ΑΦΜ',
+  amka: 'ΑΜΚΑ',
+  iban: 'IBAN',
+  at: 'ΑΤ',
+  taxis_username: 'TAXISnet χρήστης',
+  taxis_password: 'TAXISnet κωδικός',
+} as const
+type CustomKey = keyof typeof CUSTOM_FIELDS
+const CUSTOM_LABELS = new Set<string>(Object.values(CUSTOM_FIELDS))
+
+// father_name / mother_name map to Google's native Relations (type father / mother)
+const RELATION_FIELDS = { father_name: 'father', mother_name: 'mother' } as const
+const RELATION_TYPES = new Set<string>(Object.values(RELATION_FIELDS))
+
+const PERSON_FIELDS = 'names,emailAddresses,phoneNumbers,organizations,urls,birthdays,addresses,biographies,userDefined,relations'
+
+type ContactRow = {
+  name: string
+  phone: string | null; phone2: string | null; phone3: string | null; phone4: string | null
+  email: string | null; email2: string | null; email3: string | null; email4: string | null
+  organization: string | null; job_title: string | null; website: string | null
+  birthdate: string | null; address: string | null; notes: string | null
+  vat: string | null; amka: string | null; iban: string | null; at: string | null
+  taxis_username: string | null; taxis_password: string | null
+  father_name: string | null; mother_name: string | null
+  /** Other Google custom fields. null = never pulled from Google (don't overwrite Google's). */
+  custom_fields: CustomField[] | null
+}
+type CustomField = { key: string; value: string }
+const CONTACT_COLUMNS = 'name, phone, phone2, phone3, phone4, email, email2, email3, email4, organization, job_title, website, birthdate, address, notes, vat, amka, iban, at, taxis_username, taxis_password, father_name, mother_name, custom_fields'
+
+function cleanCustomFields(list: unknown): CustomField[] {
+  if (!Array.isArray(list)) return []
+  return list
+    .map((u: any) => ({ key: String(u?.key ?? '').trim(), value: String(u?.value ?? '').trim() }))
+    .filter((u) => u.key && u.value && !CUSTOM_LABELS.has(u.key))
+}
+
+/**
+ * Builds the People API body. `current` is the existing Google person (on update) so that
+ * custom fields / relations the user added directly in Google, which TISIS does not own, are kept.
+ */
+function buildPersonBody(c: ContactRow, current?: any) {
+  // TISIS owns the full custom-field list once it has pulled it; before that, keep Google's
+  const otherUserDefined = c.custom_fields !== null && c.custom_fields !== undefined
+    ? cleanCustomFields(c.custom_fields)
+    : (current?.userDefined ?? []).filter((u: any) => !CUSTOM_LABELS.has(u.key))
+  const foreignRelations = (current?.relations ?? []).filter((r: any) => !RELATION_TYPES.has(r.type))
+  const notes = cleanNotes(c.notes)
+
   return {
-    names: [{ givenName: name }],
+    names: [{ givenName: c.name }],
     phoneNumbers: [
-      ...(phone  ? [{ value: phone,  type: 'mobile' }] : []),
-      ...(phone2 ? [{ value: phone2, type: 'other'  }] : []),
-      ...(phone3 ? [{ value: phone3, type: 'other'  }] : []),
-      ...(phone4 ? [{ value: phone4, type: 'other'  }] : []),
+      ...(c.phone  ? [{ value: c.phone,  type: 'mobile' }] : []),
+      ...(c.phone2 ? [{ value: c.phone2, type: 'other'  }] : []),
+      ...(c.phone3 ? [{ value: c.phone3, type: 'other'  }] : []),
+      ...(c.phone4 ? [{ value: c.phone4, type: 'other'  }] : []),
     ],
     emailAddresses: [
-      ...(email  ? [{ value: email  }] : []),
-      ...(email2 ? [{ value: email2 }] : []),
-      ...(email3 ? [{ value: email3 }] : []),
-      ...(email4 ? [{ value: email4 }] : []),
+      ...(c.email  ? [{ value: c.email  }] : []),
+      ...(c.email2 ? [{ value: c.email2 }] : []),
+      ...(c.email3 ? [{ value: c.email3 }] : []),
+      ...(c.email4 ? [{ value: c.email4 }] : []),
     ],
-    organizations: (organization || job_title) ? [{ name: organization ?? '', title: job_title ?? '' }] : [],
-    urls: website ? [{ value: website }] : [],
-    birthdays: birthdate ? [formatBirthdayForGoogle(birthdate)] : [],
-    addresses: address ? [{ streetAddress: address }] : [],
+    organizations: (c.organization || c.job_title) ? [{ name: c.organization ?? '', title: c.job_title ?? '' }] : [],
+    urls: c.website ? [{ value: c.website }] : [],
+    birthdays: c.birthdate ? [formatBirthdayForGoogle(c.birthdate)] : [],
+    addresses: c.address ? [{ streetAddress: c.address }] : [],
     biographies: notes ? [{ value: notes, contentType: 'TEXT_PLAIN' }] : [],
+    userDefined: [
+      ...(Object.entries(CUSTOM_FIELDS) as [CustomKey, string][])
+        .filter(([col]) => c[col])
+        .map(([col, key]) => ({ key, value: c[col] })),
+      ...otherUserDefined,
+    ],
+    relations: [
+      ...(Object.entries(RELATION_FIELDS) as [keyof typeof RELATION_FIELDS, string][])
+        .filter(([col]) => c[col])
+        .map(([col, type]) => ({ person: c[col], type })),
+      ...foreignRelations,
+    ],
+  }
+}
+
+function parseCustomFields(p: any) {
+  const out: Record<string, string | null> = {}
+  const ud = new Map<string, string>((p.userDefined ?? []).map((u: any) => [u.key, u.value?.trim()]))
+  for (const [col, key] of Object.entries(CUSTOM_FIELDS)) out[col] = ud.get(key) || null
+  for (const [col, type] of Object.entries(RELATION_FIELDS)) {
+    out[col] = (p.relations ?? []).find((r: any) => r.type === type)?.person?.trim() || null
+  }
+  return {
+    ...(out as Pick<ContactRow, CustomKey | keyof typeof RELATION_FIELDS>),
+    custom_fields: cleanCustomFields(p.userDefined),
   }
 }
 
@@ -98,13 +172,32 @@ function formatBirthdayForGoogle(iso: string | null): any {
   return { date: { year: year || undefined, month, day } }
 }
 
-async function fetchAllGoogleContacts(accessToken: string): Promise<Map<string, { name: string; phone: string | null; phone2: string | null; phone3: string | null; phone4: string | null; email: string | null; email2: string | null; email3: string | null; email4: string | null; organization: string | null; job_title: string | null; website: string | null; birthdate: string | null; address: string | null; notes: string | null }>> {
-  const result = new Map()
+/** Overwrites a Google contact with the given row (keeping foreign custom fields / relations). */
+async function pushToGoogle(headers: Record<string, string>, resourceName: string, row: ContactRow) {
+  const getRes = await fetch(`${PEOPLE_BASE}/${resourceName}?personFields=userDefined,relations`, { headers })
+  const current = await getRes.json()
+  if (!getRes.ok) throw new Error(current.error?.message ?? 'Google get failed')
+  const updateRes = await fetch(
+    `${PEOPLE_BASE}/${resourceName}:updateContact?updatePersonFields=${PERSON_FIELDS}`,
+    { method: 'PATCH', headers, body: JSON.stringify({ etag: current.etag, ...buildPersonBody(row, current) }) },
+  )
+  const updated = await updateRes.json()
+  if (!updateRes.ok) throw new Error(updated.error?.message ?? 'Google update failed')
+}
+
+/** Does this Google person carry any TISIS-owned custom field / relation? */
+function hasTisisFields(p: any): boolean {
+  return (p.userDefined ?? []).some((u: any) => CUSTOM_LABELS.has(u.key)) ||
+    (p.relations ?? []).some((r: any) => RELATION_TYPES.has(r.type))
+}
+
+async function fetchAllGoogleContacts(accessToken: string, withTisisFields?: Set<string>): Promise<Map<string, ContactRow>> {
+  const result = new Map<string, ContactRow>()
   let pageToken: string | undefined
 
   do {
     const url = new URL(`${PEOPLE_BASE}/people/me/connections`)
-    url.searchParams.set('personFields', 'names,emailAddresses,phoneNumbers,organizations,urls,birthdays,addresses,biographies')
+    url.searchParams.set('personFields', PERSON_FIELDS)
     url.searchParams.set('pageSize', '1000')
     if (pageToken) url.searchParams.set('pageToken', pageToken)
 
@@ -134,8 +227,10 @@ async function fetchAllGoogleContacts(accessToken: string): Promise<Map<string, 
         website: p.urls?.[0]?.value?.trim() ?? null,
         birthdate: parseBirthday(p.birthdays?.[0]),
         address: p.addresses?.[0]?.streetAddress?.trim() ?? null,
-        notes: p.biographies?.[0]?.value?.trim() ?? null,
+        notes: cleanNotes(p.biographies?.[0]?.value?.trim()),
+        ...parseCustomFields(p),
       })
+      if (withTisisFields && hasTisisFields(p)) withTisisFields.add(p.resourceName)
     }
     pageToken = data.nextPageToken
   } while (pageToken)
@@ -150,7 +245,26 @@ Deno.serve(async (req) => {
     if (auth instanceof Response) return auth
     const { tenantId, supabase } = auth
 
-    const { action, contactId, name, phone, phone2, phone3, phone4, email, email2, email3, email4, organization, job_title, website, birthdate, address, notes, resourceName } = await req.json()
+    const body = await req.json()
+    const { action, contactId } = body
+    // delete still receives resourceName from the caller (the row is already gone)
+    let resourceName: string | null = body.resourceName ?? null
+
+    // create / update always push the current DB row, so callers only need to send contactId
+    let row: ContactRow | null = null
+    if (action === 'create' || action === 'update') {
+      if (!contactId) return json({ error: 'contactId is required' }, 400)
+      const { data, error } = await supabase
+        .from('contacts')
+        .select(`${CONTACT_COLUMNS}, google_contact_id`)
+        .eq('id', contactId)
+        .eq('tenant_id', tenantId)
+        .maybeSingle()
+      if (error) throw new Error(error.message)
+      if (!data) return json({ error: 'Contact not found' }, 404)
+      row = data as ContactRow
+      resourceName = (data as any).google_contact_id
+    }
 
     const { data: tokenRow } = await supabase
       .from('tenant_google_tokens')
@@ -166,7 +280,7 @@ Deno.serve(async (req) => {
     if (action === 'create') {
       const res = await fetch(`${PEOPLE_BASE}/people:createContact`, {
         method: 'POST', headers,
-        body: JSON.stringify(buildPersonBody(name, phone, phone2, phone3, phone4, email, email2, email3, email4, organization, job_title, website, birthdate, address, notes)),
+        body: JSON.stringify(buildPersonBody(row!)),
       })
       const person = await res.json()
       if (!res.ok) throw new Error(person.error?.message ?? 'Google create failed')
@@ -176,15 +290,7 @@ Deno.serve(async (req) => {
 
     if (action === 'update') {
       if (!resourceName) return json({ ok: true, synced: false, reason: 'no_resource_name' })
-      const getRes = await fetch(`${PEOPLE_BASE}/${resourceName}?personFields=names,phoneNumbers,emailAddresses,biographies`, { headers })
-      const current = await getRes.json()
-      if (!getRes.ok) throw new Error(current.error?.message ?? 'Google get failed')
-      const updateRes = await fetch(
-        `${PEOPLE_BASE}/${resourceName}:updateContact?updatePersonFields=names,phoneNumbers,emailAddresses,organizations,urls,birthdays,addresses,biographies`,
-        { method: 'PATCH', headers, body: JSON.stringify({ etag: current.etag, ...buildPersonBody(name, phone, phone2, phone3, phone4, email, email2, email3, email4, organization, job_title, website, birthdate, address, notes) }) },
-      )
-      const updated = await updateRes.json()
-      if (!updateRes.ok) throw new Error(updated.error?.message ?? 'Google update failed')
+      await pushToGoogle(headers, resourceName, row!)
       return json({ ok: true, synced: true })
     }
 
@@ -252,12 +358,15 @@ Deno.serve(async (req) => {
 
     if (action === 'pull') {
       // Fetch all Google contacts
-      const googleContacts = await fetchAllGoogleContacts(accessToken)
+      const withTisisFields = new Set<string>()
+      const googleContacts = await fetchAllGoogleContacts(accessToken, withTisisFields)
+      const customCols = [...Object.keys(CUSTOM_FIELDS), ...Object.keys(RELATION_FIELDS)] as (keyof ContactRow)[]
+      let migrated = 0
 
       // Fetch all TISIS contacts that have a google_contact_id
       const { data: tisisContacts, error: fetchErr } = await supabase
         .from('contacts')
-        .select('id, name, phone, phone2, phone3, phone4, email, email2, email3, email4, organization, job_title, website, birthdate, address, notes, google_contact_id')
+        .select(`id, ${CONTACT_COLUMNS}, google_contact_id`)
         .eq('tenant_id', tenantId)
         .not('google_contact_id', 'is', null)
 
@@ -274,55 +383,33 @@ Deno.serve(async (req) => {
           continue
         }
 
-        // Strip auto-block from both sides before comparing — we own that block, not Google
-        const tisisManualNotes = stripAutoBlock(contact.notes)
-        const googleManualNotes = stripAutoBlock(googleData.notes)
+        // Google is the source of truth on pull.
+        const current = { ...contact, notes: cleanNotes(contact.notes) } as Record<string, unknown>
+        const contactPatch: ContactRow = { ...googleData }
 
-        if (
-          googleData.name === contact.name &&
-          googleData.phone  === contact.phone &&
-          googleData.phone2 === contact.phone2 &&
-          googleData.phone3 === contact.phone3 &&
-          googleData.phone4 === contact.phone4 &&
-          googleData.email  === contact.email &&
-          googleData.email2 === contact.email2 &&
-          googleData.email3 === contact.email3 &&
-          googleData.email4 === contact.email4 &&
-          googleData.organization === contact.organization &&
-          googleData.job_title === contact.job_title &&
-          googleData.website === contact.website &&
-          googleData.birthdate === contact.birthdate &&
-          googleData.address === contact.address &&
-          googleManualNotes === tisisManualNotes
-        ) {
-          debugSkipped.push({ id: contact.id, name: contact.name, notesTisis: tisisManualNotes, notesGoogle: googleManualNotes })
-          continue
+        // Contact created before custom-field sync existed: Google has none of our custom
+        // fields yet, so keep the DB values (don't wipe them) and push them up to Google.
+        const needsMigration = !withTisisFields.has(contact.google_contact_id) &&
+          customCols.some((k) => contact[k])
+        if (needsMigration) {
+          for (const k of customCols) (contactPatch as any)[k] = contact[k] ?? null
         }
 
-        // Rebuild notes: Google's manual notes + our existing auto-block (if any)
-        const autoBlockSuffix = contact.notes?.includes(AUTO_SEP)
-          ? contact.notes.slice(contact.notes.indexOf(AUTO_SEP))
-          : ''
-        const mergedNotes = googleManualNotes
-          ? googleManualNotes + autoBlockSuffix
-          : (autoBlockSuffix.trimStart() || null)
+        const changed = (Object.keys(contactPatch) as (keyof ContactRow)[])
+          .some((k) => JSON.stringify(contactPatch[k] ?? null) !== JSON.stringify(current[k] ?? null))
 
-        const contactPatch = {
-          name:   googleData.name,
-          phone:  googleData.phone,
-          phone2: googleData.phone2,
-          phone3: googleData.phone3,
-          phone4: googleData.phone4,
-          email:  googleData.email,
-          email2: googleData.email2,
-          email3: googleData.email3,
-          email4: googleData.email4,
-          organization: googleData.organization,
-          job_title: googleData.job_title,
-          website: googleData.website,
-          birthdate: googleData.birthdate,
-          address: googleData.address,
-          notes: mergedNotes,
+        if (needsMigration) {
+          try {
+            await pushToGoogle(headers, contact.google_contact_id, contactPatch)
+            migrated++
+          } catch (e: any) {
+            console.warn('custom-field migration failed for', contact.id, e.message)
+          }
+        }
+
+        if (!changed) {
+          debugSkipped.push({ id: contact.id, name: contact.name, notesTisis: current.notes as string | null, notesGoogle: googleData.notes })
+          continue
         }
 
         await supabase
@@ -331,17 +418,18 @@ Deno.serve(async (req) => {
           .eq('id', contact.id)
           .eq('tenant_id', tenantId)
 
-        // Sync to linked client if one exists
+        // Sync to linked client if one exists (clients has no custom_fields column)
+        const { custom_fields: _cf, ...clientPatch } = contactPatch
         await supabase
           .from('clients')
-          .update(contactPatch)
+          .update(clientPatch)
           .eq('contact_id', contact.id)
           .eq('tenant_id', tenantId)
 
         updated++
       }
 
-      return json({ ok: true, updated, debug: { googleFetched: googleContacts.size, tisisLinked: (tisisContacts ?? []).length, misses: debugMisses, skipped: debugSkipped.slice(0, 5) } })
+      return json({ ok: true, updated, migrated, debug: { googleFetched: googleContacts.size, tisisLinked: (tisisContacts ?? []).length, misses: debugMisses, skipped: debugSkipped.slice(0, 5) } })
     }
 
     return json({ error: 'Unknown action' }, 400)
